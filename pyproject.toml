@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cyanide"
+version = "0.1.0"
+description = "A calm, reliable PDF annotator for GNOME"
+requires-python = ">=3.11"
+dependencies = ["pymupdf>=1.24"]
+
+[project.scripts]
+cyanide = "cyanide.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["cyanide*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+markers = ["slow: long-running stress tests"]

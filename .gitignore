@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+*.egg-info/
+build/
+dist/
+# local test artefacts
+*.pdf.annot/
+*.pdf.annot.json
