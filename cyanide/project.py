@@ -43,6 +43,15 @@ BUNDLE = "bundle"
 BUNDLE_SUFFIX = ".cyanide.pdf"
 
 
+class XoppMissingPdf(Exception):
+    """A .xopp annotates a PDF that can't be found; ask the user to locate it."""
+
+    def __init__(self, xopp: Path, written: str | None) -> None:
+        super().__init__(f"{xopp.name}: background PDF not found ({written})")
+        self.xopp = xopp
+        self.written = written
+
+
 class BundleDamaged(Exception):
     """The file is a Cyanide bundle but its embedded data is unusable and no
     working copy exists."""
@@ -100,7 +109,8 @@ class Project:
     @classmethod
     def _open(cls, path: Path | str, *, default_mode: str = BUNDLE, home: Path | None = None,
              recover_from: Path | None = None, start_fresh: bool = False,
-             backup_interval: float = 30.0, plain: bool = False) -> "Project":
+             backup_interval: float = 30.0, plain: bool = False,
+             xopp_pdf: Path | None = None) -> "Project":
         """``plain=True`` ignores embedded Cyanide data (open a damaged bundle as a
         normal PDF, in sidecar mode)."""
         path = Path(path).expanduser().resolve()
@@ -108,6 +118,8 @@ class Project:
                   backup_interval=backup_interval)
         if plain:
             return cls._open_sidecar(path, **kw)
+        if path.suffix.lower() == ".xopp":
+            return cls.import_xopp(path, xopp_pdf=xopp_pdf, **kw)
         env = bundle_mod.read_envelope(path)
         if env is not None:
             return cls._open_bundle(path, env, **kw)
@@ -128,6 +140,46 @@ class Project:
         if default_mode == SIDECAR:
             return cls._open_sidecar(path, **kw)
         return cls._open_new_bundle(path, target, **kw)
+
+    @classmethod
+    def import_xopp(cls, xopp: Path, *, xopp_pdf: Path | None = None, home: Path | None = None,
+                    **kw) -> "Project":
+        """Turn a Xournal++ file into a single-file Cyanide project
+        (``name.cyanide.pdf`` next to it). The .xopp and its PDF are only read."""
+        from . import xopp as xmod
+        doc_x = xmod.parse(xopp)
+        pdf = Path(xopp_pdf).resolve() if xopp_pdf else xmod.resolve_pdf(doc_x, xopp)
+        if pdf is None and xmod.needs_pdf(doc_x):
+            raise XoppMissingPdf(xopp, doc_x.pdf_filename)
+        target = bundle_target(xopp, home)
+        if target.exists() and bundle_mod.read_envelope(target) is not None:
+            p = cls._open_bundle(target, bundle_mod.read_envelope(target), home=home, **kw)
+            p.notes.append(f"Opened the earlier import, {target.name}")
+            return p
+        workdir = workdir_for(target, home)
+        if workdir.exists():
+            _check_unlocked(workdir)
+            _archive(workdir)
+        (workdir / "files" / "images").mkdir(parents=True)
+        if pdf is not None:
+            atomic_copy(pdf, workdir / "base.pdf")
+        else:
+            _write_blank_base(workdir / "base.pdf")
+        info = read_info(workdir / "base.pdf")
+        doc, counts = _xopp_to_document(doc_x, info, workdir / "files" / "images",
+                                        _sha256(workdir / "base.pdf"),
+                                        pdf.name if pdf else xopp.name)
+        atomic_write(workdir / "project.json", sidecar.encode(doc))
+        session = Session.open(workdir / "base.pdf", info.page_count,
+                               paths=workdir_paths(workdir), **kw)
+        p = cls(BUNDLE, session, target, workdir / "base.pdf", info, source_pdf=None,
+                workdir=workdir)
+        p._bundle_seq = -1  # brand-new content: write the single-file PDF soon
+        summary = ", ".join(f"{n} {k}" for k, n in counts.items() if n)
+        p.notes.append(f"Imported {xopp.name}" + (f": {summary}" if summary else ""))
+        if doc_x.skipped:
+            p.notes.append(f"{doc_x.skipped} unsupported item(s) were skipped")
+        return p
 
     @classmethod
     def _open_sidecar(cls, pdf: Path, **kw) -> "Project":
@@ -297,7 +349,11 @@ def normalized_for_bundle(doc: Document, base_pages: int) -> Document:
 
 
 def bundle_target(pdf: Path, home: Path | None = None) -> Path:
-    name = pdf.name[:-4] if pdf.name.lower().endswith(".pdf") else pdf.name
+    name = pdf.name
+    for suffix in (".pdf", ".xopp"):
+        if name.lower().endswith(suffix):
+            name = name[:-len(suffix)]
+            break
     target = pdf.with_name(name + BUNDLE_SUFFIX)
     if os.access(pdf.parent, os.W_OK | os.X_OK):
         return target
@@ -313,6 +369,93 @@ def workdir_paths(workdir: Path) -> ProjectPaths:
     return ProjectPaths(pdf=workdir / "base.pdf", sidecar=workdir / "project.json",
                         folder=workdir / "files", fallback=False,
                         local_sidecar=workdir / "project.json")
+
+
+def _write_blank_base(path: Path) -> None:
+    """A placeholder base for notebooks without a PDF (never shown: all of
+    their pages are inserted pages)."""
+    import pymupdf
+    d = pymupdf.open()
+    d.new_page()
+    atomic_write(path, d.tobytes())
+    d.close()
+
+
+def _store_image(images_dir: Path, data: bytes) -> str | None:
+    if not (data.startswith(b"\x89PNG\r\n\x1a\n") or data.startswith(b"\xff\xd8\xff")):
+        return None
+    ext = "png" if data[:4] == b"\x89PNG" else "jpg"
+    ref = f"{hashlib.sha256(data).hexdigest()}.{ext}"
+    if not (images_dir / ref).exists():
+        atomic_write(images_dir / ref, data)
+    return ref
+
+
+def _xopp_to_document(xd, info: PdfInfo, images_dir: Path, sha: str, name: str):
+    """Build a Document from a parsed .xopp (coordinates: displayed page → model)."""
+    from .model.annotations import ImageAnnot, InkAnnot, TextAnnot
+    from .model.geometry import Point, Rect
+    from .ui.layout import PageSpec
+    doc = Document(pdf_sha256=sha, pdf_filename=name)
+    counts = {"pages": 0, "strokes": 0, "highlights": 0, "texts": 0, "images": 0}
+    used: set[str] = set()
+    for xp in xd.pages:
+        src = xp.pdf_page
+        if src is not None and 0 <= src < info.page_count:
+            pid = f"src-{src}"
+            while pid in used:
+                pid += "b"
+            page = Page(id=pid, source_index=src)
+            w, h = info.page_sizes[src]
+            spec = PageSpec(w, h, info.rotations[src])
+            dw, dh = spec.display_size
+            sx, sy = dw / xp.width, dh / xp.height  # xopp page may be scaled
+        else:
+            page = Page.blank(xp.width, xp.height, xp.background)
+            spec, sx, sy = PageSpec(xp.width, xp.height), 1.0, 1.0
+        used.add(page.id)
+        doc.pages.append(page)
+        counts["pages"] += 1
+
+        def P(x: float, y: float) -> Point:
+            return spec.from_display(Point(x * sx, y * sy))
+
+        def R(x0: float, y0: float, x1: float, y1: float) -> Rect:
+            return Rect.from_points(P(x0, y0), P(x1, y1))
+        for st in xp.strokes:
+            pts = tuple(P(x, y) for x, y in st.points)
+            if len(pts) == 1:
+                pts = (pts[0], Point(pts[0].x + 0.01, pts[0].y))
+            hl = st.tool == "highlighter"
+            opacity = (st.alpha if st.alpha < 0.99 else 0.5) if hl else st.alpha
+            try:
+                doc.add(InkAnnot(page_id=page.id, strokes=(pts,), width=max(st.width * sx, 0.1),
+                                 color=st.color, opacity=max(0.05, opacity), highlighter=hl))
+                counts["highlights" if hl else "strokes"] += 1
+            except ValueError:
+                xd.skipped += 1
+        for t in xp.texts:
+            if not t.text.strip():
+                continue
+            lines = t.text.split("\n")
+            width = max(len(line) for line in lines) * t.size * 0.56 + 8
+            height = len(lines) * t.size * 1.3 + 4
+            try:
+                doc.add(TextAnnot(page_id=page.id, rect=R(t.x - 2, t.y - 2, t.x + width, t.y + height),
+                                  text=t.text, font_size=t.size * sx, color=t.color,
+                                  opacity=t.alpha, font_family=t.font or "Sans"))
+                counts["texts"] += 1
+            except ValueError:
+                xd.skipped += 1
+        for im in xp.images:
+            ref = _store_image(images_dir, im.data)
+            r = R(im.left, im.top, im.right, im.bottom)
+            if ref is None or r.width <= 0 or r.height <= 0:
+                xd.skipped += 1
+                continue
+            doc.add(ImageAnnot(page_id=page.id, rect=r, image_ref=ref))
+            counts["images"] += 1
+    return doc, counts
 
 
 def _sha256(path: Path) -> str:

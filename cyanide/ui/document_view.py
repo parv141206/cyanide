@@ -123,7 +123,7 @@ class DocumentView(Gtk.Widget):
             path = gfile.get_path()
             if not path:
                 continue
-            if path.lower().endswith(".pdf"):
+            if path.lower().endswith((".pdf", ".xopp")):
                 from pathlib import Path
                 self.app.open_path(Path(path))
                 handled = True
