@@ -142,3 +142,11 @@ class Layout:
             if cover > area:
                 best, area = i, cover
         return best
+
+
+def scroll_speed(zoom: float) -> float:
+    """Scroll multiplier: 1× from ~90 % zoom upward (fine control when close
+    in), growing as you zoom out so small pages can be swept through quickly."""
+    if zoom >= 0.9:
+        return 1.0
+    return (0.9 / zoom) ** 1.15

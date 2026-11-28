@@ -59,3 +59,10 @@ def test_fit_width():
     z = Layout.fit_width_zoom(specs, 1000)
     L = Layout(specs, z, 1000)
     assert max(r.width for r in L.rects) == pytest.approx(1000 - 2 * L.pad)
+
+
+def test_scroll_speed_follows_zoom():
+    from cyanide.ui.layout import scroll_speed
+    assert scroll_speed(2.0) == scroll_speed(1.0) == 1.0
+    assert 1.0 < scroll_speed(0.6) < scroll_speed(0.4) < scroll_speed(0.25)
+    assert scroll_speed(0.25) < 5  # fast, but still controllable

@@ -19,7 +19,7 @@ from gi.repository import GLib, GObject, Graphene, Gsk, Gtk  # noqa: E402
 
 from ..model.geometry import Point  # noqa: E402
 from . import theme  # noqa: E402
-from .layout import Layout, PageSpec, clamp_zoom  # noqa: E402
+from .layout import Layout, PageSpec, clamp_zoom, scroll_speed  # noqa: E402
 from .render_service import RenderService  # noqa: E402
 
 ZOOM_STEP = 1.2
@@ -85,9 +85,17 @@ class DocumentCanvas(Gtk.Widget, Gtk.Scrollable):
         motion.connect("leave", lambda _c: setattr(self, "_pointer", None))
         self.add_controller(motion)
 
-        scroll = Gtk.EventControllerScroll.new(Gtk.EventControllerScrollFlags.BOTH_AXES)
+        # We scroll ourselves (instead of letting GtkScrolledWindow do it) so the
+        # speed can follow the zoom level, with our own momentum ("kinetic") glide.
+        scroll = Gtk.EventControllerScroll.new(Gtk.EventControllerScrollFlags.BOTH_AXES
+                                               | Gtk.EventControllerScrollFlags.KINETIC)
+        scroll.connect("scroll-begin", lambda *_: self._stop_glide())
         scroll.connect("scroll", self._on_scroll)
+        scroll.connect("decelerate", self._on_decelerate)
         self.add_controller(scroll)
+        self._glide_id = 0
+        self._glide_v = (0.0, 0.0)
+        self._glide_t = 0
 
         pinch = Gtk.GestureZoom()
         pinch.connect("begin", self._on_pinch_begin)
@@ -241,10 +249,60 @@ class DocumentCanvas(Gtk.Widget, Gtk.Scrollable):
         self.zoom = zoom
         self._relayout(keep_anchor=True, anchor=anchor or self._default_anchor())
 
+    def _stop_glide(self) -> None:
+        if self._glide_id:
+            self.remove_tick_callback(self._glide_id)
+            self._glide_id = 0
+
+    def _on_decelerate(self, ctl: Gtk.EventControllerScroll, vx: float, vy: float) -> None:
+        from gi.repository import Gdk
+        if ctl.get_current_event_state() & Gdk.ModifierType.CONTROL_MASK:
+            return
+        k = scroll_speed(self.zoom)
+        unit = self._wheel_step() if ctl.get_unit() == Gdk.ScrollUnit.WHEEL else 1.0
+        self._stop_glide()
+        self._glide_v = (vx * unit * k, vy * unit * k)
+        self._glide_t = 0
+        if abs(vx) + abs(vy) > 0:
+            self._glide_id = self.add_tick_callback(self._glide_tick)
+
+    def _glide_tick(self, _widget: Gtk.Widget, clock) -> bool:
+        t = clock.get_frame_time()  # µs
+        if not self._glide_t:
+            self._glide_t = t
+            return True
+        dt = (t - self._glide_t) / 1e6
+        self._glide_t = t
+        vx, vy = self._glide_v
+        self._move_by(vx * dt, vy * dt)
+        decay = math.exp(-dt * 3.2)  # friction: ~0.3 s half-life feel
+        vx, vy = vx * decay, vy * decay
+        self._glide_v = (vx, vy)
+        at_edge = self._vadj is not None and (
+            (vy < 0 and self._vadj.get_value() <= 0) or
+            (vy > 0 and self._vadj.get_value() >= self._vadj.get_upper() - self._vadj.get_page_size()))
+        if abs(vx) < 15 and abs(vy) < 15 or (at_edge and abs(vx) < 15):
+            self._glide_id = 0
+            return False
+        return True
+
+    def _wheel_step(self) -> float:
+        # same feel as GtkScrolledWindow: a notch scrolls page_size^(2/3)
+        return max(1.0, self.get_height()) ** (2 / 3)
+
+    def _move_by(self, dx: float, dy: float) -> None:
+        if self._hadj is not None and dx:
+            self._hadj.set_value(min(max(0.0, self._hadj.get_value() + dx),
+                                     self._hadj.get_upper() - self._hadj.get_page_size()))
+        if self._vadj is not None and dy:
+            self._vadj.set_value(min(max(0.0, self._vadj.get_value() + dy),
+                                     self._vadj.get_upper() - self._vadj.get_page_size()))
+
     def _stop_kinetic(self) -> None:
         """Cancel any running kinetic (momentum) scroll. Otherwise GTK keeps
         animating from the pre-zoom position: the view jumps back, or races
         ahead in the rescaled document."""
+        self._stop_glide()
         sw = self.get_parent()
         if isinstance(sw, Gtk.ScrolledWindow) and sw.get_kinetic_scrolling():
             sw.set_kinetic_scrolling(False)
@@ -270,7 +328,14 @@ class DocumentCanvas(Gtk.Widget, Gtk.Scrollable):
     def _on_scroll(self, ctl: Gtk.EventControllerScroll, dx: float, dy: float) -> bool:
         from gi.repository import Gdk
         if not (ctl.get_current_event_state() & Gdk.ModifierType.CONTROL_MASK):
-            return False
+            k = scroll_speed(self.zoom)
+            unit = self._wheel_step() if ctl.get_unit() == Gdk.ScrollUnit.WHEEL else 1.0
+            state = ctl.get_current_event_state()
+            if state & Gdk.ModifierType.SHIFT_MASK and not dx:  # Shift+wheel → sideways
+                dx, dy = dy, 0.0
+            self._stop_glide()
+            self._move_by(dx * unit * k, dy * unit * k)
+            return True
         if ctl.get_unit() == Gdk.ScrollUnit.WHEEL:
             factor = ZOOM_STEP ** (-dy)
         else:  # smooth touchpad deltas (pixels)
