@@ -83,12 +83,17 @@ class TextIndex:
         self._doc = None
         self._cache: dict[int, list[Word]] = {}
 
+    def document(self):
+        """The shared read-only PyMuPDF handle (outline, search)."""
+        if self._doc is None:
+            import pymupdf
+            self._doc = pymupdf.open(self.pdf_path)
+        return self._doc
+
     def words(self, source_index: int) -> list[Word]:
         if source_index in self._cache:
             return self._cache[source_index]
-        import pymupdf
-        if self._doc is None:
-            self._doc = pymupdf.open(self.pdf_path)
+        self.document()
         out: list[Word] = []
         if 0 <= source_index < self._doc.page_count:
             raw = self._doc[source_index].get_text("words", sort=False)

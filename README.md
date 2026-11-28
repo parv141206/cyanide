@@ -41,6 +41,19 @@ palette (Xournal++ colours plus your own — ＋ to add, right-click to remove).
 | S | Shapes | line, arrow, rectangle, ellipse; Shift = 45° lines / squares / circles; optional fill |
 | T | Text | click to add, click an existing box to edit; Esc or Ctrl+Enter finishes |
 | E | Eraser | removes whatever you touch |
+| X | Select Text | ordinary text selection; Ctrl+C copies; the dock turns it into a highlight/underline/strikeout |
+| I | Image | insert an image file; Ctrl+V pastes images (or text, as a text box); you can also drop image files on a page |
+
+Text boxes default to **Excalifont** (bundled; SIL Open Font License 1.1 —
+see `cyanide/ui/fonts/OFL.txt`). Exported PDFs embed the font, so other
+viewers show it too.
+
+### Pages, outline and find
+
+F9 (or the sidebar button) shows **Pages** (thumbnails; right-click to insert
+a blank plain/lined/grid page before/after, or delete a page you inserted),
+**Outline** (the PDF's table of contents) and **Find** (Ctrl+F; Enter /
+Shift+Enter step through matches). Original PDF pages are never deleted.
 
 Ctrl+Z / Ctrl+Shift+Z (or Ctrl+Y) undo and redo everything. Middle-drag pans.
 

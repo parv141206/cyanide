@@ -11,7 +11,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 gi.require_version("Graphene", "1.0")
-from gi.repository import Gdk, GLib, GObject, Graphene, Gtk  # noqa: E402
+from gi.repository import Gdk, Gio, GLib, GObject, Graphene, Gtk  # noqa: E402
 
 from ..model.annotations import Annotation  # noqa: E402
 from ..model.commands import Command, RemoveAnnots, UpdateAnnots  # noqa: E402
@@ -33,6 +33,7 @@ class Editor(GObject.Object):
         "history-changed": (GObject.SignalFlags.RUN_FIRST, None, ()),
         "options-changed": (GObject.SignalFlags.RUN_FIRST, None, (str,)),
         "hint": (GObject.SignalFlags.RUN_FIRST, None, (str,)),
+        "text-selection-changed": (GObject.SignalFlags.RUN_FIRST, None, ()),
     }
 
     def __init__(self, view, settings, save_settings: Callable[[], None]) -> None:
@@ -50,6 +51,7 @@ class Editor(GObject.Object):
                                          self.tools["select"])
         self.selection: list[str] = []
         self.hover: str | None = None
+        self.text_selection = None  # (canvas page index, textsnap.Selection) | None
         self._cursor = ""
         self._pan: tuple[float, float] | None = None
         self._drag_origin = (0.0, 0.0)
@@ -57,6 +59,7 @@ class Editor(GObject.Object):
         self._autoscroll_id = 0
         self._last_hint = 0.0
 
+        self.canvas.painters.append(lambda snap, _c, _v: self._paint_text_selection(snap))
         self.canvas.painters.append(lambda snap, _c, _v: self.tool.paint(snap))
 
         drag = Gtk.GestureDrag(button=0)
@@ -172,6 +175,219 @@ class Editor(GObject.Object):
 
     def selected(self) -> list[Annotation]:
         return [self.doc.get(i) for i in self.selection if i in self.doc]
+
+    # ------------------------------------------------------- text selection
+    def set_text_selection(self, sel, notify: bool = True) -> None:
+        self.text_selection = sel
+        self.redraw()
+        if notify:
+            self.emit("text-selection-changed")
+
+    def _paint_text_selection(self, snapshot: Gtk.Snapshot) -> None:
+        if self.text_selection is None:
+            return
+        i, sel = self.text_selection
+        t = self.canvas.theme
+
+        def draw(cr, spec):
+            cr.set_source_rgba(t.accent.red, t.accent.green, t.accent.blue, 0.28)
+            for r in sel.rects:
+                cr.rectangle(r.x0, r.y0, r.width, r.height)
+            cr.fill()
+        self.paint_on_page(snapshot, i, draw)
+
+    def copy_text_selection(self) -> bool:
+        if self.text_selection is None:
+            return False
+        self.canvas.get_clipboard().set(self.text_selection[1].text)
+        self.hint("Copied")
+        return True
+
+    def markup_text_selection(self, style: str) -> None:
+        """Turn the current text selection into a highlight/underline/strikeout."""
+        if self.text_selection is None:
+            return
+        from .tools import DEFAULTS
+        from ..model.annotations import MarkupAnnot
+        from ..model.commands import AddAnnots
+        i, sel = self.text_selection
+        tool = "highlight" if style == "highlight" else "underline"
+        o = self.tool_options(tool)
+        opacity = float(o.get("opacity", 0.5)) if style == "highlight" else 1.0
+        color = o.get("color", DEFAULTS[tool]["color"])
+        self.execute(AddAnnots((MarkupAnnot(page_id=self.page_id(i), style=style, rects=sel.rects,
+                                            text=sel.text, color=color, opacity=opacity),),
+                               label=style.capitalize()))
+        self.set_text_selection(None)
+
+    # ---------------------------------------------------------------- images
+    def target_page_and_point(self, at: tuple[float, float] | None = None) -> tuple[int, Point]:
+        """Where to drop new content: under ``at`` (widget coords) if that's on a
+        page, else the centre of the visible part of the current page."""
+        L = self.canvas.layout
+        if at is not None:
+            i = self.page_at(Ptr(at[0], at[1], Gdk.ModifierType(0)))
+            if i is not None:
+                return i, self.to_page(i, Ptr(at[0], at[1], Gdk.ModifierType(0)))
+        i = self.canvas.current_page
+        r = L.rects[i]
+        y0 = max(r.y0, self.canvas.scroll_y)
+        y1 = min(r.y1, self.canvas.scroll_y + self.canvas.get_height())
+        cx = (r.x0 + r.x1) / 2
+        return i, L.to_page(i, cx, (y0 + y1) / 2)
+
+    def insert_image(self, data: bytes, at: tuple[float, float] | None = None) -> bool:
+        """Store image bytes durably and add an image note, centred on the target."""
+        from ..model.annotations import ImageAnnot
+        from ..model.commands import AddAnnots
+        from ..model.geometry import Rect
+        try:
+            tex = Gdk.Texture.new_from_bytes(GLib.Bytes.new(data))
+        except GLib.Error:
+            self.hint("That file isn’t an image Cyanide can read")
+            return False
+        if not (data.startswith(b"\x89PNG") or data.startswith(b"\xff\xd8\xff")):
+            data = tex.save_to_png_bytes().get_data()  # WebP/GIF/BMP… → PNG
+        try:
+            ref = self.session.add_image(data)
+        except (OSError, ValueError) as e:
+            log.error("storing image failed: %s", e)
+            self.hint("Couldn’t store the image")
+            return False
+        i, c = self.target_page_and_point(at)
+        spec = self.spec(i)
+        w, h = tex.get_width() * 0.75, tex.get_height() * 0.75  # 96 dpi px → pt
+        fit = min(1.0, spec.display_size[0] * 0.6 / w, spec.display_size[1] * 0.6 / h)
+        w, h = w * fit, h * fit
+        # keep it upright and inside the page (text/images are drawn display-upright)
+        if spec.rotation in (90, 270):
+            w, h = h, w
+        x0 = min(max(c.x - w / 2, 0), max(0.0, spec.width - w))
+        y0 = min(max(c.y - h / 2, 0), max(0.0, spec.height - h))
+        a = ImageAnnot(page_id=self.page_id(i), rect=Rect(x0, y0, x0 + w, y0 + h), image_ref=ref)
+        if not self.execute(AddAnnots((a,), label="Insert image")):
+            return False
+        self.set_tool("select")
+        self.set_selection([a.id])
+        return True
+
+    def insert_image_file(self, path: str, at=None) -> bool:
+        try:
+            with open(path, "rb") as f:
+                data = f.read(64 * 1024 * 1024 + 1)
+        except OSError as e:
+            self.hint(f"Couldn’t read {path}: {e.strerror}")
+            return False
+        if len(data) > 64 * 1024 * 1024:
+            self.hint("That image is larger than 64 MB")
+            return False
+        return self.insert_image(data, at)
+
+    def choose_image(self) -> None:
+        dialog = Gtk.FileDialog(title="Insert Image", modal=True)
+        f = Gtk.FileFilter(name="Images")
+        f.add_pixbuf_formats()
+        filters = Gio.ListStore.new(Gtk.FileFilter)
+        filters.append(f)
+        dialog.set_filters(filters)
+
+        def done(d, res) -> None:
+            try:
+                g = d.open_finish(res)
+            except GLib.Error:
+                return
+            if g is not None and g.get_path():
+                self.insert_image_file(g.get_path())
+        dialog.open(self.canvas.get_root(), None, done)
+
+    def paste(self) -> None:
+        """Ctrl+V: an image (or image file) becomes an image note; plain text
+        becomes a text box."""
+        cb = self.canvas.get_clipboard()
+        formats = cb.get_formats()
+        if formats.contain_gtype(Gdk.Texture.__gtype__):
+            def got_tex(c, res):
+                try:
+                    tex = c.read_texture_finish(res)
+                except GLib.Error:
+                    tex = None
+                if tex is not None:
+                    self.insert_image(tex.save_to_png_bytes().get_data())
+            cb.read_texture_async(None, got_tex)
+        elif formats.contain_gtype(Gdk.FileList.__gtype__):
+            def got_files(c, res):
+                try:
+                    val = c.read_value_finish(res)
+                except GLib.Error:
+                    return
+                for gfile in val.get_files():
+                    if gfile.get_path():
+                        self.insert_image_file(gfile.get_path())
+            cb.read_value_async(Gdk.FileList.__gtype__, GLib.PRIORITY_DEFAULT, None, got_files)
+        elif formats.contain_gtype(GObject.TYPE_STRING) or formats.contain_mime_type("text/plain"):
+            def got_text(c, res):
+                try:
+                    text = c.read_text_finish(res)
+                except GLib.Error:
+                    text = None
+                if text and text.strip():
+                    self.paste_text(text.strip())
+            cb.read_text_async(None, got_text)
+
+    def paste_text(self, text: str) -> None:
+        from ..model.annotations import TextAnnot
+        from ..model.commands import AddAnnots
+        from ..model.geometry import Rect
+        o = self.tool_options("text")
+        i, c = self.target_page_and_point(None)
+        spec = self.spec(i)
+        width = min(320.0, spec.width - 24)
+        size = float(o.get("size", 14.0))
+        fam = o.get("font", "Excalifont")
+        h = annot_render.measure_text_height(text, size, fam, width)
+        x0 = max(0.0, min(c.x - width / 2, spec.width - width))
+        a = TextAnnot(page_id=self.page_id(i), rect=Rect(x0, c.y, x0 + width, c.y + h),
+                      text=text, font_size=size, font_family=fam, color=o.get("color", "#000000"))
+        if self.execute(AddAnnots((a,), label="Paste text")):
+            self.set_tool("select")
+            self.set_selection([a.id])
+
+    # ----------------------------------------------------------------- pages
+    def insert_blank_page(self, index: int | None = None, after: bool = True,
+                          background: str | None = None) -> None:
+        """Insert a blank page next to page ``index`` (default: current), the
+        same size as that neighbour as you see it."""
+        from ..model.commands import InsertPage
+        from ..model.document import Page
+        i = self.canvas.current_page if index is None else index
+        if not 0 <= i < len(self.canvas.pages):
+            return
+        w, h = self.spec(i).display_size
+        bg = background or self.settings.blank_background
+        page = Page.blank(w, h, bg)
+        pos = i + 1 if after else i
+        if self.execute(InsertPage(pos, page, label="Insert page")):
+            GLib.idle_add(lambda: (self.canvas.scroll_to_page(pos), False)[1])
+
+    def can_delete_page(self, index: int) -> bool:
+        return 0 <= index < len(self.doc.pages) and self.doc.pages[index].inserted
+
+    def delete_page(self, index: int | None = None) -> None:
+        """Delete an inserted page together with its annotations (one undo step).
+        Pages of the original PDF can't be deleted — it's never modified."""
+        from ..model.commands import Batch, RemovePage
+        i = self.canvas.current_page if index is None else index
+        if not self.can_delete_page(i):
+            self.hint("Only pages you inserted can be deleted")
+            return
+        page = self.doc.pages[i]
+        cmds = []
+        ids = [a.id for a in self.doc.annotations_on(page.id)]
+        if ids:
+            cmds.append(RemoveAnnots.of(self.doc, ids))
+        cmds.append(RemovePage(i, page))
+        self.set_selection([])
+        self.execute(Batch(tuple(cmds), label="Delete page"))
 
     def set_tool(self, name: str) -> None:
         if name not in self.tools or self.tools[name] is self.tool:
@@ -370,6 +586,10 @@ class Editor(GObject.Object):
     def _on_key(self, _ctl, keyval: int, _code: int, state: Gdk.ModifierType) -> bool:
         if self.view.text_editor.active:
             return False
+        root = self.canvas.get_root()
+        focus = root.get_focus() if root is not None else None
+        if isinstance(focus, (Gtk.Editable, Gtk.TextView)):
+            return False  # typing in the find box / size field, not shortcuts
         mods = state & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.ALT_MASK
                         | Gdk.ModifierType.SUPER_MASK)
         if keyval == Gdk.KEY_Escape and self.tool.busy:
@@ -380,8 +600,19 @@ class Editor(GObject.Object):
         if mods == Gdk.ModifierType.CONTROL_MASK and keyval in (Gdk.KEY_a, Gdk.KEY_A):
             self.select_all_on_page()
             return True
+        if mods == Gdk.ModifierType.CONTROL_MASK and keyval in (Gdk.KEY_c, Gdk.KEY_C):
+            return self.copy_text_selection()
+        if mods == Gdk.ModifierType.CONTROL_MASK and keyval in (Gdk.KEY_v, Gdk.KEY_V):
+            self.paste()
+            return True
+        if keyval == Gdk.KEY_Escape and self.text_selection is not None:
+            self.set_text_selection(None)
+            return True
         if not mods:
             ch = chr(Gdk.keyval_to_unicode(keyval) or 0).lower()
+            if ch == "i":
+                self.choose_image()
+                return True
             for name, key in TOOL_KEYS.items():
                 if ch == key:
                     self.set_tool(name)

@@ -176,7 +176,8 @@ def measure_text_height(text: str, size: float, family: str, width: float) -> fl
 
 
 def _family(f: str) -> str:
-    return "Sans" if f in ("sans-serif", "helv", "") else f
+    from ..fonts import canonical
+    return canonical(f)
 
 
 def _upright_rect(spec: PageSpec, r: Rect) -> tuple[float, float, float, float]:

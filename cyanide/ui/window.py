@@ -10,7 +10,7 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
+from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk  # noqa: E402
 
 from ..persistence import ProjectLocked, SidecarDamaged  # noqa: E402
 from ..project import SIDECAR, BundleDamaged, Project  # noqa: E402
@@ -41,12 +41,22 @@ class Window(Adw.ApplicationWindow):
         open_btn = Gtk.Button(icon_name="document-open-symbolic", tooltip_text="Open… (Ctrl+O)",
                               action_name="win.open")
         self.header.pack_start(open_btn)
+        self.sidebar_btn = Gtk.ToggleButton(icon_name="sidebar-show-symbolic",
+                                            tooltip_text="Pages, Outline & Find (F9)",
+                                            sensitive=False)
+        self.header.pack_start(self.sidebar_btn)
 
         menu = Gio.Menu()
+        page_section = Gio.Menu()
+        page_section.append("Find…", "win.find")
+        page_section.append("Insert Blank Page", "win.insert-page")
+        page_section.append("Delete Inserted Page", "win.delete-page")
+        page_section.append("Insert Image…", "win.insert-image")
         file_section = Gio.Menu()
         file_section.append("Save Now", "win.save")
         file_section.append("Save As…", "win.save-as")
         menu.append_section(None, file_section)
+        menu.append_section(None, page_section)
         section = Gio.Menu()
         section.append("New Window", "app.new-window")
         section.append("Preferences", "app.preferences")
@@ -90,6 +100,12 @@ class Window(Adw.ApplicationWindow):
         self._action("zoom-reset", lambda *_: self.view and self.view.canvas.zoom_reset())
         self._action("zoom-fit", lambda *_: self.view and self.view.canvas.set_fit_width())
         self._action("save", lambda *_: self.save_now())
+        self._action("toggle-sidebar", lambda *_: self.view and self.sidebar_btn.set_active(
+            not self.sidebar_btn.get_active()))
+        self._action("find", lambda *_: self.find())
+        self._action("insert-page", lambda *_: self.view and self.view.editor.insert_blank_page())
+        self._action("delete-page", lambda *_: self.view and self.view.editor.delete_page())
+        self._action("insert-image", lambda *_: self.view and self.view.editor.choose_image())
         self._action("save-as", lambda *_: self.save_as())
         self._action("undo", lambda *_: self.view and self.view.editor.undo())
         self._action("redo", lambda *_: self.view and self.view.editor.redo())
@@ -200,6 +216,10 @@ class Window(Adw.ApplicationWindow):
             "Couldn’t save — your changes are safe in the recovery journal. " + msg[:80]))
         self.view.connect("page-changed", self._on_page_changed)
         self.stack.add_named(self.view, "doc")
+        self.view.split.bind_property("show-sidebar", self.sidebar_btn, "active",
+                                      GObject.BindingFlags.BIDIRECTIONAL
+                                      | GObject.BindingFlags.SYNC_CREATE)
+        self.sidebar_btn.set_sensitive(True)
         self.stack.set_visible_child_name("doc")
         name = project.path.name
         if name.lower().endswith(".cyanide.pdf"):
@@ -347,6 +367,16 @@ class Window(Adw.ApplicationWindow):
             view.close()
             if view.get_parent() is self.stack:
                 self.stack.remove(view)
+            self.sidebar_btn.set_active(False)
+            self.sidebar_btn.set_sensitive(False)
+
+    def find(self) -> None:
+        if self.view is None:
+            return
+        ed = self.view.editor
+        text = ed.text_selection[1].text if ed.text_selection else None
+        self.sidebar_btn.set_active(True)
+        self.view.sidebar.focus_find(text if text and len(text) < 120 else None)
 
     # ---------------------------------------------------------------- saving
     def save_now(self) -> None:
