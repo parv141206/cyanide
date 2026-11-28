@@ -41,10 +41,11 @@ class RenderService(GObject.Object):
         "page-failed": (GObject.SignalFlags.RUN_FIRST, None, (int,)),
     }
 
-    def __init__(self, pdf_path: str, workers: int = 3, show_pdf_annots: bool = True) -> None:
+    def __init__(self, pdf_path: str, workers: int = 3,
+                 hide_types: frozenset[str] = frozenset()) -> None:
         super().__init__()
         self.pdf_path = pdf_path
-        self.show_pdf_annots = show_pdf_annots
+        self.hide_types = tuple(sorted(hide_types))
         self._ids = itertools.count(1)
         self._workers: list[_Worker] = []
         self._wants: list[tuple[int, float]] = []
@@ -177,7 +178,7 @@ class RenderService(GObject.Object):
                 index, scale = pending.pop(0)
                 req = next(self._ids)
                 try:
-                    w.conn.send(("render", req, index, scale, self.show_pdf_annots))
+                    w.conn.send(("render", req, index, scale, self.hide_types))
                     w.busy = (req, index, scale)
                 except OSError:
                     GLib.idle_add(self._on_worker_died, w)
