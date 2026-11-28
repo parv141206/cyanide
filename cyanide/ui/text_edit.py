@@ -79,7 +79,7 @@ class TextEditor:
         rgba = Gdk.RGBA()
         rgba.parse(a.color)
         self.tag.set_property("size-points", a.font_size * zoom)  # 1 pt on the page
-        self.tag.set_property("family", "Sans")
+        self.tag.set_property("family", annot_render._family(a.font_family))
         self.tag.set_property("foreground-rgba", rgba)
         pad = int(round(annot_render.TEXT_PAD * self.view.canvas.layout.scale))
         for setter in (self.textview.set_left_margin, self.textview.set_right_margin,

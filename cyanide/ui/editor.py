@@ -193,10 +193,13 @@ class Editor(GObject.Object):
         base.update(self.settings.tools.get(name, {}))
         return base
 
-    def set_tool_option(self, name: str, key: str, value) -> None:
+    def set_tool_option(self, name: str, key: str, value, notify: bool = True) -> None:
+        """``notify=False`` for controls that stay on screen while being used
+        (sliders, spin buttons) so the dock isn't rebuilt under the pointer."""
         self.settings.tools.setdefault(name, {})[key] = value
         self._schedule_settings_save()
-        self.emit("options-changed", name)
+        if notify:
+            self.emit("options-changed", name)
         self.redraw()
 
     def _schedule_settings_save(self) -> None:
@@ -246,6 +249,22 @@ class Editor(GObject.Object):
             return
         if "color" in DEFAULTS.get(self.tool.name, {}):
             self.set_tool_option(self.tool.name, "color", color)
+
+    def apply_text_style(self, size: float | None = None, family: str | None = None) -> None:
+        """Change font size/family of the selected text boxes (one undo step)."""
+        from dataclasses import replace
+        texts = [a for a in self.selected() if a.kind == "text"]
+        if not texts:
+            return
+        new = []
+        for a in texts:
+            fs = size if size is not None else a.font_size
+            fam = family if family is not None else a.font_family
+            h = annot_render.measure_text_height(a.text, fs, fam, a.rect.width)
+            rect = type(a.rect)(a.rect.x0, a.rect.y0, a.rect.x1, a.rect.y0 + max(h, fs * 1.3))
+            new.append(replace(a, font_size=fs, font_family=fam, rect=rect))
+        if tuple(new) != tuple(texts):
+            self.execute(UpdateAnnots(tuple(texts), tuple(new), label="Text style"))
 
     def delete_selection(self) -> None:
         ids = [i for i in self.selection if i in self.doc]

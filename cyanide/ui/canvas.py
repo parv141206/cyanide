@@ -63,6 +63,7 @@ class DocumentCanvas(Gtk.Widget, Gtk.Scrollable):
         self.pages: list[CanvasPage] = []
         self.renderer: RenderService | None = None
         self.layer = None  # AnnotationLayer, set by the document view
+        self.scroll_multiplier = 1.0  # user preference
         self.zoom = 1.0
         self.fit_width = True
         self.layout = Layout([], 1.0, 1)
@@ -260,7 +261,7 @@ class DocumentCanvas(Gtk.Widget, Gtk.Scrollable):
         from gi.repository import Gdk
         if ctl.get_current_event_state() & Gdk.ModifierType.CONTROL_MASK:
             return
-        k = scroll_speed(self.zoom)
+        k = scroll_speed(self.zoom, self.scroll_multiplier)
         unit = self._wheel_step() if ctl.get_unit() == Gdk.ScrollUnit.WHEEL else 1.0
         self._stop_glide()
         self._glide_v = (vx * unit * k, vy * unit * k)
@@ -330,7 +331,7 @@ class DocumentCanvas(Gtk.Widget, Gtk.Scrollable):
     def _on_scroll(self, ctl: Gtk.EventControllerScroll, dx: float, dy: float) -> bool:
         from gi.repository import Gdk
         if not (ctl.get_current_event_state() & Gdk.ModifierType.CONTROL_MASK):
-            k = scroll_speed(self.zoom)
+            k = scroll_speed(self.zoom, self.scroll_multiplier)
             unit = self._wheel_step() if ctl.get_unit() == Gdk.ScrollUnit.WHEEL else 1.0
             state = ctl.get_current_event_state()
             if state & Gdk.ModifierType.SHIFT_MASK and not dx:  # Shift+wheel → sideways

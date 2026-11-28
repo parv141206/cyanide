@@ -144,9 +144,15 @@ class Layout:
         return best
 
 
-def scroll_speed(zoom: float) -> float:
-    """Scroll multiplier: 1× from ~90 % zoom upward (fine control when close
-    in), growing as you zoom out so small pages can be swept through quickly."""
-    if zoom >= 0.9:
-        return 1.0
-    return (0.9 / zoom) ** 1.15
+def scroll_speed(zoom: float, user: float = 1.0) -> float:
+    """Scroll multiplier. A brisk base (2x GTK's default), more when zoomed in
+    (pages are bigger, so each pixel covers less text) and much more when
+    zoomed out (sweep through small pages). ``user`` is the preference."""
+    base = 2.0
+    if zoom >= 1.0:
+        k = base * zoom ** 0.5
+    elif zoom >= 0.9:
+        k = base
+    else:
+        k = base * (0.9 / zoom) ** 1.15
+    return k * user

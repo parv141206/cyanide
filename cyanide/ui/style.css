@@ -118,7 +118,7 @@ toast {
 /* ---- markup toolbar (floating pill, bottom centre) -------------------- */
 
 .markup-bar {
-  margin: 0 0 20px 0;
+  margin: 0;
   padding: 6px 8px;
   border-radius: 999px;
 }
@@ -207,4 +207,24 @@ button.swatch-add {
 textview.cy-text-editor,
 textview.cy-text-editor > text {
   background: transparent;
+}
+
+/* options dock: a slightly smaller pill riding above the tool bar */
+.options-dock {
+  padding: 4px 8px;
+}
+
+.options-dock dropdown > button,
+.options-dock spinbutton {
+  min-height: 30px;
+  border-radius: 10px;
+}
+
+.markup-toolbar {
+  margin-bottom: 20px;
+}
+
+/* keep toasts clear of the floating markup toolbar */
+window.cyanide toast {
+  margin-bottom: 132px;
 }
