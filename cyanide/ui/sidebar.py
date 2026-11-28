@@ -166,6 +166,7 @@ class Sidebar(Gtk.Box):
     def __init__(self, view) -> None:
         super().__init__(orientation=Gtk.Orientation.VERTICAL)
         self.add_css_class("cy-sidebar")
+        self.add_css_class("sidebar-pane-content")
         self.view = view
         self.thumbs = RenderService(str(view.project.render_path), workers=1,
                                     hide_types=view.hide_types)
@@ -173,24 +174,37 @@ class Sidebar(Gtk.Box):
         self._cells: set[ThumbCell] = set()
         self._want_timer = 0
         self._syncing = False
+        self._pending_page: int | None = None
+        self._page_sync_timer = 0
+        self.connect("map", self._on_map)
 
-        self.switcher = Adw.ToggleGroup(halign=Gtk.Align.CENTER, margin_top=8, margin_bottom=8)
-        self.switcher.add_css_class("round")
+        # Our own segmented control (styled in style.css): some GTK themes make
+        # unselected Adw.ToggleGroup items invisible when the window is unfocused.
+        self.switcher = Gtk.Box(halign=Gtk.Align.CENTER, margin_top=10, margin_bottom=8,
+                                spacing=2)
+        self.switcher.add_css_class("sidebar-tabs")
+        self.tab_buttons: dict[str, Gtk.ToggleButton] = {}
+        group = None
         for name, icon, tip in (("pages", "view-grid-symbolic", "Pages"),
                                 ("outline", "view-list-bullet-symbolic", "Outline"),
                                 ("find", "edit-find-symbolic", "Find (Ctrl+F)")):
-            self.switcher.add(Adw.Toggle(name=name, icon_name=icon, tooltip=tip))
+            b = Gtk.ToggleButton(icon_name=icon, tooltip_text=tip)
+            if group is None:
+                group = b
+            else:
+                b.set_group(group)
+            b.connect("toggled", lambda btn, n=name: btn.get_active() and self._show(n))
+            self.tab_buttons[name] = b
+            self.switcher.append(b)
         self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE,
                                transition_duration=150, vexpand=True)
-        self.switcher.connect("notify::active-name",
-                              lambda g, _p: self.stack.set_visible_child_name(g.get_active_name()))
         self.append(self.switcher)
         self.append(self.stack)
 
         self.stack.add_named(self._build_pages(), "pages")
         self.stack.add_named(self._build_outline(), "outline")
         self.stack.add_named(self._build_find(), "find")
-        self.switcher.set_active_name("pages")
+        self.tab_buttons["pages"].set_active(True)
 
         view.canvas.connect("current-page-changed", self._on_current_page)
         view.connect("pages-changed", lambda *_: self.reload_pages())
@@ -198,7 +212,14 @@ class Sidebar(Gtk.Box):
         view.canvas.painters.append(lambda snap, _c, _v: self._paint_hits(snap))
 
     def show_tab(self, name: str) -> None:
-        self.switcher.set_active_name(name)
+        self.tab_buttons[name].set_active(True)
+        self._show(name)
+
+    def _show(self, name: str) -> None:
+        self.stack.set_visible_child_name(name)
+        self._pending_page = self.view.canvas.current_page
+        if not self._page_sync_timer:
+            self._page_sync_timer = GLib.timeout_add(1, self._sync_page)
 
     # ------------------------------------------------------------ pages tab
     def _build_pages(self) -> Gtk.Widget:
@@ -256,9 +277,32 @@ class Sidebar(Gtk.Box):
             self.view.canvas.scroll_to_page(i)
 
     def _on_current_page(self, _canvas, i: int) -> None:
-        self._sync_outline(i)
+        """Coalesced: while scrolling fast the page changes often; sync the
+        sidebar at most every ~150 ms and only the visible tab."""
+        self._pending_page = i
+        if not self._page_sync_timer:
+            self._page_sync_timer = GLib.timeout_add(150, self._sync_page)
+
+    def _sync_page(self) -> bool:
+        self._page_sync_timer = 0
+        i = self._pending_page
+        if i is None or not self.get_mapped():
+            return False  # hidden: done when shown (see _on_map)
+        tab = self.stack.get_visible_child_name()
+        if tab == "outline":
+            self._sync_outline(i)
         for c in self._cells:
             c.set_current(c.paint.index == i)
+        if tab == "pages":
+            self._sync_thumb_selection(i)
+        return False
+
+    def _on_map(self, *_a) -> None:
+        if self._pending_page is None:
+            self._pending_page = self.view.canvas.current_page
+        self._sync_page()
+
+    def _sync_thumb_selection(self, i: int) -> None:
         if self.selection.get_selected() == i:
             return
         self._syncing = True
@@ -559,25 +603,22 @@ class Sidebar(Gtk.Box):
     def _paint_hits(self, snapshot: Gtk.Snapshot) -> None:
         if not self.hits:
             return
+        from . import gpu_draw
         canvas = self.view.canvas
         L = canvas.layout
         vis = set(L.visible(canvas.scroll_y, canvas.scroll_y + canvas.get_height()))
-        t = canvas.theme
-        cr = snapshot.append_cairo(self.view.editor.visible_area())
+        accent = canvas.theme.accent
+        soft = gpu_draw.with_alpha(accent, 0.2)
+        strong = gpu_draw.with_alpha(accent, 0.42)
+        ring = gpu_draw.with_alpha(accent, 0.95)
         for k, (i, rect) in enumerate(self.hits):
             if i not in vis or i >= len(L.rects):
                 continue
             r = L.rect_from_page(i, rect).inflated(1.5)
-            annot_render._round_rect(cr, r.x0, r.y0, r.width, r.height, 3)
             cur = k == self.current_hit
-            cr.set_source_rgba(t.accent.red, t.accent.green, t.accent.blue, 0.42 if cur else 0.2)
-            cr.fill_preserve()
-            if cur:
-                cr.set_source_rgba(t.accent.red, t.accent.green, t.accent.blue, 0.95)
-                cr.set_line_width(1.5)
-                cr.stroke()
-            else:
-                cr.new_path()
+            gpu_draw.outline_box(snapshot, r.x0, r.y0, r.width, r.height, 3,
+                                 ring if cur else gpu_draw.with_alpha(accent, 0.0),
+                                 1.5 if cur else 0.0, strong if cur else soft)
 
     def shutdown(self) -> None:
         self.thumbs.shutdown()

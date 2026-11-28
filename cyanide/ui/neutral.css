@@ -8,7 +8,6 @@
   --view-fg-color: rgb(0 0 6 / 80%);
   --headerbar-bg-color: #ffffff;
   --headerbar-fg-color: rgb(0 0 6 / 80%);
-  --headerbar-backdrop-color: #fafafb;
   --headerbar-shade-color: rgb(0 0 6 / 12%);
   --popover-bg-color: #ffffff;
   --popover-fg-color: rgb(0 0 6 / 80%);
@@ -18,5 +17,10 @@
   --dialog-fg-color: rgb(0 0 6 / 80%);
   --sidebar-bg-color: #ebebed;
   --sidebar-fg-color: rgb(0 0 6 / 80%);
+  --sidebar-backdrop-color: #ebebed;
+  --secondary-sidebar-bg-color: #ebebed;
+  --secondary-sidebar-fg-color: rgb(0 0 6 / 80%);
+  --secondary-sidebar-backdrop-color: #ebebed;
+  --headerbar-backdrop-color: var(--headerbar-bg-color);
   --border-color: rgb(0 0 6 / 15%);
 }
