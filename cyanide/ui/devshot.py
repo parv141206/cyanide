@@ -27,6 +27,15 @@ def install(app: Adw.Application) -> None:
 
     def shoot() -> bool:
         win = app.get_active_window() or (app.get_windows() or [None])[0]
+        script = os.environ.get("CYANIDE_TEST_SCRIPT")
+        if win is not None and script:
+            # Developer/e2e aid: run a scripted interaction inside the live app.
+            ns = {"app": app, "win": win, "view": win.view, "GLib": GLib}
+            exec(compile(open(script).read(), script, "exec"), ns)
+            GLib.timeout_add(int(os.environ.get("CYANIDE_SCRIPT_SETTLE", "800")),
+                             lambda: (save(win), ns.get("after", lambda: None)(),
+                                      app.quit_all()) and False)
+            return False
         if win is not None:
             hook = os.environ.get("CYANIDE_SNAPSHOT_HOOK")
             if hook:  # e.g. "zoom_in" — call a canvas method before shooting

@@ -85,6 +85,8 @@ class Window(Adw.ApplicationWindow):
         self._action("zoom-out", lambda *_: self.view and self.view.canvas.zoom_out())
         self._action("zoom-reset", lambda *_: self.view and self.view.canvas.zoom_reset())
         self._action("zoom-fit", lambda *_: self.view and self.view.canvas.set_fit_width())
+        self._action("undo", lambda *_: self.view and self.view.editor.undo())
+        self._action("redo", lambda *_: self.view and self.view.editor.redo())
 
         # --- drag & drop a PDF onto the window
         drop = Gtk.DropTarget.new(Gio.File, Gdk.DragAction.COPY)
@@ -183,7 +185,8 @@ class Window(Adw.ApplicationWindow):
             project.close()
             return False
         session, info = project.session, project.info
-        self.view = DocumentView(project)
+        self.view = DocumentView(project, self.get_application())
+        self.view.editor.connect("hint", lambda _e, msg: self.toast(msg))
         self.pdf_path = project.path
         self.view.connect("bundle-written", self._on_bundle_written)
         self.view.connect("saved", lambda *_: self.flash_saved())

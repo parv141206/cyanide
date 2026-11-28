@@ -30,6 +30,7 @@ class CanvasPage:
     spec: PageSpec
     source_index: int | None   # None → inserted blank page
     background: str = "plain"  # for blank pages
+    page_id: str = ""          # model page id (for annotations)
 
 
 def grect(x: float, y: float, w: float, h: float) -> Graphene.Rect:
@@ -61,6 +62,7 @@ class DocumentCanvas(Gtk.Widget, Gtk.Scrollable):
         self._vadj: Gtk.Adjustment | None = None
         self.pages: list[CanvasPage] = []
         self.renderer: RenderService | None = None
+        self.layer = None  # AnnotationLayer, set by the document view
         self.zoom = 1.0
         self.fit_width = True
         self.layout = Layout([], 1.0, 1)
@@ -468,6 +470,11 @@ class DocumentCanvas(Gtk.Widget, Gtk.Scrollable):
         snapshot.append_outset_shadow(rr, t.shadow_far, 0, 6, 0, 22)
         snapshot.append_outset_shadow(rr, t.shadow_near, 0, 1, 0, 3)
         snapshot.push_rounded_clip(rr)
+        marker = normal = None
+        if self.layer is not None and page.page_id:
+            marker, normal = self.layer.nodes(page.page_id, page.spec, x, y, w, h)
+        if marker is not None:  # highlights multiply onto the page, like ink on paper
+            snapshot.push_blend(Gsk.BlendMode.MULTIPLY)
         snapshot.append_color(t.paper, grect(x, y, w, h))
         if page.source_index is None:
             self._draw_rules(snapshot, page, x, y, w, h)
@@ -487,6 +494,12 @@ class DocumentCanvas(Gtk.Widget, Gtk.Scrollable):
                                                    grect(x, y, w, h))
             elif page.source_index in self.renderer.failed:
                 snapshot.append_color(t.accent_soft, grect(x, y, w, h))
+        if marker is not None:
+            snapshot.pop()
+            snapshot.append_node(marker)
+            snapshot.pop()
+        if normal is not None:
+            snapshot.append_node(normal)
         snapshot.pop()
 
     def _draw_rules(self, snapshot: Gtk.Snapshot, page: CanvasPage, x: float, y: float,
