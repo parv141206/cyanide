@@ -228,3 +228,37 @@ textview.cy-text-editor > text {
 window.cyanide toast {
   margin-bottom: 132px;
 }
+
+/* ---- sidebar ---------------------------------------------------------- */
+
+/* thumbnails: no grey full-width row; the current page gets an accent ring */
+.thumb-list > row,
+.thumb-list > row:selected,
+.thumb-list > row:hover {
+  background: none;
+  padding: 6px 0;
+}
+
+.thumb-cell .thumb-frame {
+  border-radius: 8px;
+  padding: 3px;
+  transition: box-shadow 160ms ease-out;
+}
+
+.thumb-cell:hover .thumb-frame {
+  box-shadow: 0 0 0 2px color-mix(in srgb, currentColor 14%, transparent);
+}
+
+.thumb-cell.current .thumb-frame {
+  box-shadow: 0 0 0 2.5px var(--accent-bg-color);
+}
+
+.thumb-cell.current label {
+  color: var(--accent-color);
+  opacity: 1;
+}
+
+.outline-list > row {
+  min-height: 30px;
+  border-radius: 8px;
+}

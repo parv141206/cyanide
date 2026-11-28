@@ -73,8 +73,8 @@ class DocumentView(Gtk.Widget):
 
         self.overlay = Gtk.Overlay(child=self.scroller)
         self.split = Adw.OverlaySplitView(content=self.overlay, show_sidebar=False,
-                                          collapsed=False, min_sidebar_width=220,
-                                          max_sidebar_width=220)
+                                          collapsed=False, min_sidebar_width=264,
+                                          max_sidebar_width=264)
         self.split.set_parent(self)
         self.menu_page = 0
 
