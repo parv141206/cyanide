@@ -60,6 +60,13 @@ INTERACTION = textwrap.dedent('''
     moved = view.session.doc.get(t_annot.id).rect.x0 - t_annot.rect.x0
     ed.undo(); undone = view.session.doc.get(t_annot.id).rect.x0 - t_annot.rect.x0
     ed.redo()
+    # double-click to edit: press, double-click, release — the box stays hidden while edited
+    t_annot = view.session.doc.get(t_annot.id)
+    ed.set_tool("select"); x, y = w(0, t_annot.rect.x0 + 5, t_annot.rect.y0 + 5)
+    ed.tool.press(Ptr(x, y, N)); ed.tool.double_click(Ptr(x, y, N)); ed.tool.release(Ptr(x, y, N))
+    hidden_while_editing = t_annot.id in view.layer.hidden and view.text_editor.active
+    view.text_editor.commit()
+    shown_after = t_annot.id not in view.layer.hidden
     # rubber-band select everything on page 0, delete, undo
     gesture("select", 0, [(1, 1), (590, 838)])
     selected = len(ed.selection)
@@ -70,6 +77,7 @@ INTERACTION = textwrap.dedent('''
                                          ("hl" if getattr(a, "highlighter", False) else ""))
                         for a in view.session.doc.annotations()),
         "moved": moved, "undone": undone, "selected": selected, "after_delete": after_delete,
+        "hidden_while_editing": hidden_while_editing, "shown_after": shown_after,
         "count": len(view.session.doc),
         "square": [shape_rect.end.x - shape_rect.start.x, shape_rect.end.y - shape_rect.start.y],
     }
@@ -111,6 +119,7 @@ def test_tools_end_to_end(tmp_path):
     assert r["kinds"] == sorted(["markup:highlight", "markup:underline", "markup:strikeout",
                                  "ink:", "ink:hl", "shape:arrow", "shape:rect", "text:"])
     assert r["moved"] > 10 and r["undone"] == 0
+    assert r["hidden_while_editing"] and r["shown_after"]  # no doubled text while editing
     assert r["selected"] == 8 and r["after_delete"] == 0 and r["count"] == 8
     assert abs(abs(r["square"][0]) - abs(r["square"][1])) < 0.01  # Shift → square
 

@@ -62,7 +62,7 @@ class TextEditor:
         self.commit()
         self.annot, self.is_new, self.page = annot, is_new, page
         if not is_new:
-            self.view.layer.set_hidden({annot.id})
+            self.view.layer.set_hidden({annot.id}, owner="text-editor")
         self.buffer.set_text(annot.text)
         self._restyle()
         self.frame.set_visible(True)
@@ -142,7 +142,7 @@ class TextEditor:
             text = self._current_text().rstrip()
             self.annot = None
             self.frame.set_visible(False)
-            self.view.layer.set_hidden(set())
+            self.view.layer.set_hidden(set(), owner="text-editor")
             ed = self.view.editor
             if not text.strip():
                 if not is_new and a.id in ed.doc:

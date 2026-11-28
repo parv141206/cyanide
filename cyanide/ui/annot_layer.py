@@ -57,6 +57,7 @@ class AnnotationLayer:
         self.session = session
         self.images = images
         self.hidden: set[str] = set()      # being dragged/edited: drawn live instead
+        self._hidden_by: dict[str, set[str]] = {}  # owner → ids (tools vs. text editor)
         self._version: dict[str, int] = {}
         self._cache: dict[str, tuple] = {}
         session.listeners.append(self._on_change)
@@ -72,11 +73,15 @@ class AnnotationLayer:
             self._version[page_id] = self._version.get(page_id, 0) + 1
             self._cache.pop(page_id, None)
 
-    def set_hidden(self, ids: set[str]) -> None:
-        if ids != self.hidden:
-            pages = {self.session.doc.get(i).page_id for i in ids | self.hidden
+    def set_hidden(self, ids: set[str], owner: str = "tool") -> None:
+        """Hide ``ids`` on behalf of ``owner``; the hidden set is the union over
+        owners, so a tool finishing a drag can't un-hide the text being edited."""
+        self._hidden_by[owner] = set(ids)
+        union = set().union(*self._hidden_by.values())
+        if union != self.hidden:
+            pages = {self.session.doc.get(i).page_id for i in union ^ self.hidden
                      if i in self.session.doc}
-            self.hidden = set(ids)
+            self.hidden = union
             for p in pages:
                 self.invalidate(p)
 
