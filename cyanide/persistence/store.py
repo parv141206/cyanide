@@ -105,13 +105,14 @@ class Session:
     @classmethod
     def open(cls, pdf_path: Path | str, page_count: int, *,
              recover_from: Path | None = None, start_fresh: bool = False,
-             home: Path | None = None, backup_interval: float = 30.0) -> "Session":
+             home: Path | None = None, backup_interval: float = 30.0,
+             paths: ProjectPaths | None = None) -> "Session":
         """Open (or create) the project for ``pdf_path``.
 
         Raises :class:`SidecarDamaged` if the sidecar can't be trusted; call
         again with ``recover_from=<backup path>`` or ``start_fresh=True``.
         """
-        paths = resolve(pdf_path, home)
+        paths = paths or resolve(pdf_path, home)
         paths.folder.mkdir(parents=True, exist_ok=True)
         lock_fd = _acquire_lock(paths.lock)
         try:

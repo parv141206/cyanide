@@ -79,3 +79,23 @@ def cleanup_temp_files(directory: Path | str) -> int:
             except OSError:
                 pass
     return n
+
+
+def atomic_copy(src: Path | str, dst: Path | str) -> None:
+    """Copy a (possibly large) file crash-safely without loading it into memory."""
+    import shutil
+    dst = Path(dst)
+    fd, tmp = tempfile.mkstemp(prefix=TMP_PREFIX + dst.name + ".", dir=dst.parent)
+    try:
+        with os.fdopen(fd, "wb") as out, open(src, "rb") as inp:
+            shutil.copyfileobj(inp, out, 1 << 20)
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(tmp, dst)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+    fsync_dir(dst.parent)
