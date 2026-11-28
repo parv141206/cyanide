@@ -70,7 +70,8 @@ class DocumentCanvas(Gtk.Widget, Gtk.Scrollable):
         self._pinch_anchor = (0.0, 0.0)
         self._render_timer = 0
         self._alloc = (0, 0)
-        self.theme = theme.current()
+        self._probe = theme.ThemeProbe(self)
+        self.theme = theme.FALLBACK
         # Extra painters (annotations, tool previews) drawn on top of pages,
         # in content coordinates: fn(snapshot, canvas, visible_page_indices)
         self.painters: list[Callable[[Gtk.Snapshot, "DocumentCanvas", range], None]] = []
@@ -98,7 +99,9 @@ class DocumentCanvas(Gtk.Widget, Gtk.Scrollable):
         self.add_controller(keys)
 
         from gi.repository import Adw
-        Adw.StyleManager.get_default().connect("notify::dark", self._on_theme)
+        sm = Adw.StyleManager.get_default()
+        sm.connect("notify::dark", self._on_theme)
+        sm.connect("notify::accent-color", self._on_theme)
 
     # ------------------------------------------------------- Scrollable
     @GObject.Property(type=Gtk.Adjustment)
@@ -154,8 +157,12 @@ class DocumentCanvas(Gtk.Widget, Gtk.Scrollable):
         self.queue_draw()
 
     def _on_theme(self, *_a: object) -> None:
-        self.theme = theme.current()
         self.queue_draw()
+
+    def do_dispose(self) -> None:
+        if self._probe is not None:
+            self._probe.unparent()
+            self._probe = None
 
     # ------------------------------------------------------------ layout
     def do_measure(self, orientation: Gtk.Orientation, for_size: int) -> tuple[int, int, int, int]:
@@ -230,8 +237,18 @@ class DocumentCanvas(Gtk.Widget, Gtk.Scrollable):
         self.fit_width = False
         if math.isclose(zoom, self.zoom, rel_tol=1e-4):
             return
+        self._stop_kinetic()
         self.zoom = zoom
         self._relayout(keep_anchor=True, anchor=anchor or self._default_anchor())
+
+    def _stop_kinetic(self) -> None:
+        """Cancel any running kinetic (momentum) scroll. Otherwise GTK keeps
+        animating from the pre-zoom position: the view jumps back, or races
+        ahead in the rescaled document."""
+        sw = self.get_parent()
+        if isinstance(sw, Gtk.ScrolledWindow) and sw.get_kinetic_scrolling():
+            sw.set_kinetic_scrolling(False)
+            sw.set_kinetic_scrolling(True)
 
     def _default_anchor(self) -> tuple[float, float]:
         return self._pointer or (self.get_width() / 2, self.get_height() / 2)
@@ -246,6 +263,7 @@ class DocumentCanvas(Gtk.Widget, Gtk.Scrollable):
         self.set_zoom(1.0)
 
     def set_fit_width(self) -> None:
+        self._stop_kinetic()
         self.fit_width = True
         self._relayout(keep_anchor=True, anchor=(self.get_width() / 2, self.get_height() / 2))
 
@@ -320,9 +338,12 @@ class DocumentCanvas(Gtk.Widget, Gtk.Scrollable):
             return surface.get_scale()
         return float(self.get_scale_factor())
 
-    def render_scale(self) -> float:
-        """PDF points → device pixels at the current zoom."""
-        return round(self.layout.scale * self.device_scale(), 3)
+    def render_scale(self, index: int) -> float:
+        """PDF points → device pixels for page ``index``, chosen so the rendered
+        width is a whole number of device pixels (drawn 1:1, never resampled)."""
+        dw = self.layout.specs[index].display_size[0]
+        px = max(1, round(dw * self.layout.scale * self.device_scale()))
+        return round(px / dw, 6)
 
     def _schedule_render(self) -> None:
         # Coalesce: during a pinch/scroll burst ask for sharp pages once it settles.
@@ -338,18 +359,19 @@ class DocumentCanvas(Gtk.Widget, Gtk.Scrollable):
         visible = list(self.layout.visible(y0, y0 + h))
         ahead = list(self.layout.visible(y0 - h, y0 + 2 * h))
         order = visible + [i for i in ahead if i not in visible]
-        scale = self.render_scale()
         wants = []
         for i in order:
             src = self.pages[i].source_index
             if src is not None:
-                wants.append((src, scale))
+                wants.append((src, self.render_scale(i)))
         self.renderer.want(wants)
         return False
 
     # --------------------------------------------------------------- draw
     def do_snapshot(self, snapshot: Gtk.Snapshot) -> None:
         w, h = self.get_width(), self.get_height()
+        if self._probe is not None:
+            self.theme = self._probe.theme()  # cheap; follows live theme changes
         t = self.theme
         snapshot.append_color(t.desk, grect(0, 0, w, h))
         if not self.layout.rects:
@@ -387,8 +409,17 @@ class DocumentCanvas(Gtk.Widget, Gtk.Scrollable):
         elif self.renderer is not None:
             got = self.renderer.best_texture(page.source_index)
             if got is not None:
-                tex, _scale = got
-                snapshot.append_scaled_texture(tex, Gsk.ScalingFilter.LINEAR, grect(x, y, w, h))
+                tex, scale = got
+                ds = self.device_scale()
+                if (abs(scale - self.render_scale(i)) / scale < 1e-3
+                        and abs(tex.get_width() - w * ds) <= 2):
+                    # exact: map texture pixels 1:1 onto device pixels
+                    snapshot.append_scaled_texture(
+                        tex, Gsk.ScalingFilter.NEAREST,
+                        grect(x, y, tex.get_width() / ds, tex.get_height() / ds))
+                else:  # interim: stretched copy while a sharp one renders
+                    snapshot.append_scaled_texture(tex, Gsk.ScalingFilter.TRILINEAR,
+                                                   grect(x, y, w, h))
             elif page.source_index in self.renderer.failed:
                 snapshot.append_color(t.accent_soft, grect(x, y, w, h))
         snapshot.pop()

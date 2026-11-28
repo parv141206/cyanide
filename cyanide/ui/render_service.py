@@ -146,7 +146,8 @@ class RenderService(GObject.Object):
         return None
 
     def has_exact(self, index: int, scale: float) -> bool:
-        return any(i == index and abs(s - scale) / scale < 0.02 for (i, s) in self._cache)
+        # tight tolerance: anything looser leaves pages slightly resampled (soft text)
+        return any(i == index and abs(s - scale) / scale < 1e-3 for (i, s) in self._cache)
 
     # ----------------------------------------------------------- requests
     def want(self, wants: list[tuple[int, float]]) -> None:

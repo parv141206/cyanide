@@ -3,27 +3,20 @@
  * Motion: 150–250ms ease-out, nothing bouncy.
  */
 
+/* Floating-surface tokens derived from whatever theme is active
+ * (libadwaita, a user theme, or the Warm palette). */
 :root {
-  --accent-bg-color: #c8785a;            /* muted terracotta */
-  --accent-fg-color: #ffffff;
-  --accent-color: #a65a3d;               /* text-safe accent on light bg */
-
-  --window-bg-color: #f6f3ee;            /* warm off-white desk */
-  --window-fg-color: rgb(45 38 33 / 92%);
-  --view-bg-color: #fbf9f6;
-  --headerbar-bg-color: #f9f7f3;
-  --headerbar-fg-color: rgb(45 38 33 / 90%);
-  --headerbar-shade-color: rgb(90 65 40 / 7%);
-  --popover-bg-color: #fdfbf8;
-  --popover-fg-color: rgb(45 38 33 / 92%);
-  --card-bg-color: #fffdfa;
-  --dialog-bg-color: #fbf9f6;
-  --sidebar-bg-color: #f1ede6;
-
-  --cy-float-bg: rgb(255 253 250 / 92%);
-  --cy-float-border: rgb(90 65 40 / 10%);
-  --cy-float-shadow: 0 1px 2px rgb(70 50 30 / 8%), 0 6px 20px rgb(70 50 30 / 12%);
+  --cy-float-bg: color-mix(in srgb, var(--popover-bg-color) 94%, transparent);
+  --cy-float-border: color-mix(in srgb, var(--window-fg-color) 9%, transparent);
+  --cy-float-shadow: 0 1px 2px rgb(0 0 0 / 10%), 0 6px 20px rgb(0 0 0 / 16%);
 }
+
+/* Colour probes: the canvas paints itself, so it reads theme colours by
+ * resolving these on hidden widgets. */
+.cy-probe-desk   { color: var(--window-bg-color); }
+.cy-probe-fg     { color: var(--window-fg-color); }
+.cy-probe-accent { color: var(--accent-bg-color); }
+.cy-probe-view   { color: var(--view-bg-color); }
 
 /* ---- header bar ------------------------------------------------------ */
 

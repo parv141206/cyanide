@@ -22,9 +22,9 @@ Shortcuts so far: Ctrl+O open · Ctrl+scroll / pinch zoom · Ctrl+= / Ctrl+- zoo
 Ctrl+0 actual size · Ctrl+9 fit width · PgUp/PgDn/Space/Home/End scroll ·
 Ctrl+N new window · Ctrl+W close · Ctrl+Q quit. You can also drop a PDF on the window.
 
-Cyanide applies its own warm palette above `~/.config/gtk-4.0/gtk.css` so the
-window matches the canvas. Set `CYANIDE_FOLLOW_GTK_THEME=1` to let your GTK
-theme win instead.
+Cyanide follows your GTK theme (including a custom `~/.config/gtk-4.0/gtk.css`);
+the canvas reads its colours from the theme too. Preferences → Appearance can
+switch to Cyanide's own warm palette instead.
 
 ## Tests
 

@@ -1,4 +1,4 @@
-/* Dark variant — loaded on top of style.css whenever libadwaita is dark. */
+/* Cyanide Warm palette (dark). */
 
 :root {
   --accent-bg-color: #c8785a;
