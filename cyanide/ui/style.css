@@ -114,3 +114,97 @@ popover.menu > contents {
 toast {
   border-radius: 12px;
 }
+
+/* ---- markup toolbar (floating pill, bottom centre) -------------------- */
+
+.markup-bar {
+  margin: 0 0 20px 0;
+  padding: 6px 8px;
+  border-radius: 999px;
+}
+
+.markup-bar button.tool {
+  min-width: 36px;
+  min-height: 36px;
+  padding: 0;
+  border-radius: 999px;
+  background: none;
+  box-shadow: none;
+  transition: background 180ms ease-out, color 180ms ease-out;
+}
+
+.markup-bar button.tool:hover {
+  background: color-mix(in srgb, currentColor 8%, transparent);
+}
+
+.markup-bar button.tool:active {
+  background: color-mix(in srgb, currentColor 14%, transparent);
+}
+
+.markup-bar button.tool:checked {
+  background: color-mix(in srgb, var(--accent-bg-color) 22%, transparent);
+  color: var(--accent-color);
+}
+
+.markup-bar button.tool:disabled {
+  opacity: 0.35;
+}
+
+.markup-bar .bar-sep {
+  margin: 8px 6px;
+  min-width: 1px;
+  background: color-mix(in srgb, currentColor 14%, transparent);
+}
+
+.options-box {
+  padding: 8px;
+}
+
+button.chip {
+  min-width: 34px;
+  min-height: 34px;
+  padding: 0 6px;
+  border-radius: 10px;
+  background: none;
+  box-shadow: none;
+  transition: background 150ms ease-out;
+}
+
+button.chip:hover {
+  background: color-mix(in srgb, currentColor 8%, transparent);
+}
+
+button.chip:checked {
+  background: color-mix(in srgb, var(--accent-bg-color) 22%, transparent);
+  color: var(--accent-color);
+}
+
+button.swatch {
+  min-width: 32px;
+  min-height: 32px;
+  padding: 0;
+  border-radius: 999px;
+  background: none;
+  box-shadow: none;
+  transition: background 150ms ease-out;
+}
+
+button.swatch:hover {
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+
+button.swatch-add {
+  border: 1px dashed color-mix(in srgb, currentColor 35%, transparent);
+}
+
+/* ---- inline text editor ---------------------------------------------- */
+
+.cy-text-frame {
+  border-radius: 4px;
+  box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--accent-bg-color) 70%, transparent);
+}
+
+textview.cy-text-editor,
+textview.cy-text-editor > text {
+  background: transparent;
+}

@@ -29,6 +29,9 @@ class Settings:
     storage_mode: str = "bundle"      # default for PDFs opened for the first time
     appearance: str = "system"        # follow the GTK theme, or Cyanide's warm palette
     custom_colors: list[str] = field(default_factory=list)
+    # per-tool options (colour, width, shape…); validated by the tools themselves
+    tools: dict = field(default_factory=dict)
+    last_tool: str = "select"
 
     @staticmethod
     def load(path: Path | None = None) -> "Settings":
@@ -48,6 +51,11 @@ class Settings:
         if isinstance(cc, list):
             s.custom_colors = [c.lower() for c in cc
                                if isinstance(c, str) and _HEX.match(c.lower())][:24]
+        if isinstance(raw.get("tools"), dict):
+            s.tools = {k: v for k, v in raw["tools"].items()
+                       if isinstance(k, str) and isinstance(v, dict)}
+        if isinstance(raw.get("last_tool"), str):
+            s.last_tool = raw["last_tool"]
         return s
 
     def save(self, path: Path | None = None) -> None:
