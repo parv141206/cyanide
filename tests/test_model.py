@@ -172,3 +172,21 @@ def test_newer_schema_is_refused():
     env = {"schema_version": 99, "app": "cyanide", "checksum": "x", "document": {}}
     with pytest.raises(sidecar.SidecarError):
         sidecar.decode(json.dumps(env).encode())
+
+
+def test_freehand_arrow():
+    from cyanide.model import Point
+    from cyanide.model.hittest import hit
+    curve = tuple(Point(100 + t * 4, 100 + (t / 3) ** 2) for t in range(20))
+    a = InkAnnot(page_id="p", strokes=(curve,), width=2.0, color="#000000", arrow=True)
+    plain = InkAnnot(page_id="p", strokes=(curve,), width=2.0, color="#000000")
+    left, tip, right = a.drawn_strokes()[-1]
+    assert tip == curve[-1] and len(a.drawn_strokes()) == 2 and len(plain.drawn_strokes()) == 1
+    # wings trail behind the tip, on either side of the stroke's final direction
+    assert left.x < tip.x and right.x < tip.x
+    assert a.bbox().contains(left) and a.bbox().contains(right)
+    assert hit(a, left, 1.0) and not hit(plain, left, 0.5)
+    # survives a save/load round trip; plain ink stays without the key
+    assert annot_from_dict(annot_to_dict(a)) == a
+    assert "arrow" not in annot_to_dict(plain)
+    assert a.moved(5, 5).arrow and a.resized(a.bbox().inflated(10)).arrow

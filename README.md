@@ -51,7 +51,7 @@ the active tool's options (colours — the Xournal++ palette plus your own via
 | X | Select Text | normal text selection; Ctrl+C copies; one click turns it into a highlight, underline or strikeout |
 | H | Highlight | snaps to text; freehand where there is no text (or with Snap off) |
 | U | Underline / Strikeout | snaps to text |
-| P | Pen | smoothed freehand; Shift draws a straight line |
+| P | Pen | smoothed freehand; Shift draws a straight line; **Arrow** chip ends each stroke with an arrowhead |
 | S | Shapes | line, arrow, rectangle, ellipse; Shift = 45° / square / circle; optional fill |
 | T | Text | click to add, click a box to edit; Esc finishes |
 | E | Eraser | removes whatever you drag over |

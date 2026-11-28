@@ -186,7 +186,7 @@ def add_annotation(pdf: pymupdf.Document, page: pymupdf.Page, a: Annotation, mod
         annot.set_opacity(a.opacity)
         _finish(pdf, annot, a, a.text)
     elif isinstance(a, InkAnnot):
-        annot = page.add_ink_annot([[(p.x, p.y) for p in s] for s in a.strokes])
+        annot = page.add_ink_annot([[(p.x, p.y) for p in s] for s in a.drawn_strokes()])
         annot.set_colors(stroke=rgb)
         annot.set_border(width=a.width)
         annot.set_opacity(a.opacity)

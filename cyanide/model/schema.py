@@ -39,6 +39,8 @@ def annot_to_dict(a: Annotation) -> dict[str, Any]:
     elif isinstance(a, InkAnnot):
         d.update(strokes=[[c for p in s for c in (p.x, p.y)] for s in a.strokes],
                  width=a.width, highlighter=a.highlighter)
+        if a.arrow:
+            d["arrow"] = True
     elif isinstance(a, ShapeAnnot):
         d.update(shape=a.shape, start=a.start.to_list(), end=a.end.to_list(),
                  width=a.width, fill=a.fill, fill_opacity=a.fill_opacity)
@@ -102,7 +104,8 @@ def annot_from_dict(d: Any) -> Annotation:
         if kind == "ink":
             return InkAnnot(strokes=tuple(_points(s) for s in _req(d, "strokes", list)),
                             width=float(_req(d, "width", float)),
-                            highlighter=bool(_opt(d, "highlighter", bool, False)), **common)
+                            highlighter=bool(_opt(d, "highlighter", bool, False)),
+                            arrow=bool(_opt(d, "arrow", bool, False)), **common)
         if kind == "shape":
             return ShapeAnnot(shape=_req(d, "shape", str),
                               start=Point.from_list(_req(d, "start", list)),

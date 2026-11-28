@@ -248,6 +248,9 @@ class Toolbar(Gtk.Box):
         elif name == "pen":
             out.append(self._widths(name, WIDTHS["pen"], o["width"]))
             out.append(self._smoothing(o.get("smoothing", 0.5)))
+            out.append(self._toggle_chip("Finish each stroke with an arrowhead", "Arrow",
+                                         o.get("arrow", False),
+                                         lambda v: self.ed.set_tool_option(name, "arrow", v)))
         elif name == "shapes":
             out.append(self._segmented(SHAPES, o["shape"],
                                        lambda v: self.ed.set_tool_option(name, "shape", v)))

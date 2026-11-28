@@ -19,7 +19,7 @@ def hit(a: Annotation, p: Point, tol: float) -> bool:
         return any(r.inflated(tol / 2).contains(p) for r in a.rects)
     if isinstance(a, InkAnnot):
         reach = a.width / 2 + tol
-        return any(polyline_distance(p, s) <= reach for s in a.strokes)
+        return any(polyline_distance(p, s) <= reach for s in a.drawn_strokes())
     if isinstance(a, ShapeAnnot):
         reach = a.width / 2 + tol
         if a.shape in ("line", "arrow"):

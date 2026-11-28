@@ -87,7 +87,7 @@ def draw(cr: cairo.Context, a: Annotation, spec: PageSpec, images: ImageLoader |
         cr.set_line_width(a.width)
         cr.set_line_cap(cairo.LINE_CAP_ROUND)
         cr.set_line_join(cairo.LINE_JOIN_ROUND)
-        for s in a.strokes:
+        for s in a.drawn_strokes():
             _path(cr, s)
             cr.stroke()
     elif isinstance(a, ShapeAnnot):

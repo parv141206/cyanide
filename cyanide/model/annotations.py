@@ -117,6 +117,7 @@ class InkAnnot(Annotation):
     strokes: tuple[tuple[Point, ...], ...] = ()
     width: float = 2.0
     highlighter: bool = False
+    arrow: bool = False       # arrowhead at the end of the last stroke
 
     def __post_init__(self) -> None:
         Annotation.__post_init__(self)
@@ -126,8 +127,15 @@ class InkAnnot(Annotation):
             raise ValueError("ink width must be positive")
 
     def bbox(self) -> Rect:
-        r = Rect.bounding(p for s in self.strokes for p in s)
-        return r.inflated(self.width / 2)
+        return Rect.bounding(p for s in self.drawn_strokes() for p in s).inflated(self.width / 2)
+
+    def drawn_strokes(self) -> tuple[tuple[Point, ...], ...]:
+        """The strokes as drawn — including the arrowhead, if any."""
+        if not self.arrow:
+            return self.strokes
+        from .ink import arrow_head
+        head = arrow_head(self.strokes[-1], self.width)
+        return self.strokes + ((head,) if head else ())
 
     def moved(self, dx: float, dy: float) -> "InkAnnot":
         return replace(self, strokes=tuple(tuple(p.moved(dx, dy) for p in s) for s in self.strokes),

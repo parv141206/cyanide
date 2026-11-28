@@ -23,7 +23,7 @@ from ..model.annotations import (Annotation, InkAnnot, MarkupAnnot, ShapeAnnot, 
 from ..model.commands import AddAnnots, RemoveAnnots, UpdateAnnots  # noqa: E402
 from ..model.geometry import Point, Rect  # noqa: E402
 from ..model.hittest import in_band, topmost  # noqa: E402
-from ..model.ink import Stabilizer, simplify  # noqa: E402
+from ..model.ink import Stabilizer, arrow_head, simplify  # noqa: E402
 from ..pdf.textsnap import Selection, select_words, word_index_at  # noqa: E402
 from . import annot_render, gpu_draw  # noqa: E402
 
@@ -38,7 +38,7 @@ DEFAULTS: dict[str, dict] = {
     "select": {},
     "highlight": {"color": "#ffff00", "opacity": 0.5, "snap": True, "width": 14.0},
     "underline": {"color": "#ff0000", "style": "underline"},
-    "pen": {"color": "#000000", "width": 2.0, "smoothing": 0.5},
+    "pen": {"color": "#000000", "width": 2.0, "smoothing": 0.5, "arrow": False},
     "shapes": {"color": "#ff0000", "width": 2.0, "shape": "rect", "fill": False},
     "text": {"color": "#000000", "size": 14.0, "font": "Excalifont"},
     "textselect": {},
@@ -160,7 +160,8 @@ class PenTool(Tool):
         return InkAnnot(page_id=self.ed.page_id(self.stroke.page), strokes=(tuple(pts),),
                         width=self._width(), color=self.opts["color"],
                         opacity=float(self.opts.get("opacity", 1.0)) if self.highlighter else 1.0,
-                        highlighter=self.highlighter)
+                        highlighter=self.highlighter,
+                        arrow=bool(self.opts.get("arrow", False)) and not self.highlighter)
 
     def release(self, p: Ptr) -> None:
         s = self.stroke
@@ -189,8 +190,15 @@ class PenTool(Tool):
             return
         canvas_pts = [self.ed.to_canvas(s.page, p) for p in pts]
         alpha = float(self.opts.get("opacity", 0.5)) if self.highlighter else 1.0
-        gpu_draw.stroke(snapshot, gpu_draw.smooth_polyline(canvas_pts),
-                        self._width() * self.ed.scale, gpu_draw.rgba(self.opts["color"], alpha))
+        color = gpu_draw.rgba(self.opts["color"], alpha)
+        width = self._width() * self.ed.scale
+        gpu_draw.stroke(snapshot, gpu_draw.smooth_polyline(canvas_pts), width, color)
+        if self.opts.get("arrow") and not self.highlighter:
+            head = arrow_head(pts, self._width())
+            if head:
+                wing = [self.ed.to_canvas(s.page, q) for q in head]
+                gpu_draw.stroke(snapshot, gpu_draw.poly_path(wing),
+                                width, color)
 
 
 # ---------------------------------------------------------- text markup

@@ -19,6 +19,31 @@ from typing import Iterable, Sequence
 from .geometry import Point, distance_to_segment
 
 
+def arrow_head(stroke: Sequence[Point], width: float) -> tuple[Point, Point, Point] | None:
+    """Open arrowhead (left wing, tip, right wing) at the end of a freehand
+    stroke. The direction comes from a point about one head-length back
+    along the stroke, so end-of-stroke wobble doesn't swing the head."""
+    if len(stroke) < 2:
+        return None
+    tip = stroke[-1]
+    head = max(8.0, width * 4.0)
+    back = stroke[0]
+    walked = 0.0
+    for a, b in zip(reversed(stroke[:-1]), reversed(stroke[1:])):
+        walked += math.hypot(b.x - a.x, b.y - a.y)
+        if walked >= head * 0.8:
+            back = a
+            break
+    dx, dy = tip.x - back.x, tip.y - back.y
+    if math.hypot(dx, dy) < 1e-6:
+        return None
+    ang = math.atan2(dy, dx)
+    spread = math.radians(28)
+    wings = [Point(tip.x - head * math.cos(ang + s), tip.y - head * math.sin(ang + s))
+             for s in (spread, -spread)]
+    return wings[0], tip, wings[1]
+
+
 class Stabilizer:
     """Exponential smoothing with a small dead zone.
 
