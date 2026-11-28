@@ -63,6 +63,8 @@ class Document:
     pdf_annots_imported: bool = False
     # Number of commands ever applied; used to pair sidecar with journal.
     seq: int = 0
+    # Stable identity of this annotation project (survives moves/copies).
+    project_id: str = field(default_factory=new_id)
 
     @staticmethod
     def new(pdf_sha256: str, pdf_filename: str, page_count: int) -> "Document":

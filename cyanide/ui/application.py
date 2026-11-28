@@ -28,6 +28,7 @@ ACCELS = {
     "window.close": ["<Control>w"],
     "app.quit": ["<Control>q"],
     "app.new-window": ["<Control>n"],
+    "app.preferences": ["<Control>comma"],
 }
 
 
@@ -45,7 +46,9 @@ class Application(Adw.Application):
         Adw.Application.do_startup(self)
         self._load_css()
         for name, cb in (("quit", lambda *_: self.quit_all()),
-                         ("new-window", lambda *_: self.new_window().present())):
+                         ("new-window", lambda *_: self.new_window().present()),
+                         ("preferences", lambda *_: self.show_preferences()),
+                         ("about", lambda *_: self.show_about())):
             a = Gio.SimpleAction.new(name, None)
             a.connect("activate", cb)
             self.add_action(a)
@@ -80,8 +83,10 @@ class Application(Adw.Application):
 
     def open_path(self, path: Path, from_window: Window | None = None) -> None:
         path = path.expanduser().resolve()
+        from ..project import bundle_target
+        candidates = {path, bundle_target(path)}
         for w in self.windows():
-            if w.pdf_path == path:
+            if candidates & w.identities():
                 w.present()
                 return
         if from_window is not None and from_window.is_empty:
@@ -91,6 +96,24 @@ class Application(Adw.Application):
         target.present()
         target.load(path)
 
+    # ----------------------------------------------------------- dialogs
+    def show_preferences(self) -> None:
+        from .preferences import PreferencesDialog
+        PreferencesDialog(self).present(self.get_active_window())
+
+    def show_about(self) -> None:
+        about = Adw.AboutDialog(
+            application_name="Cyanide", application_icon=APP_ID, version=__version__,
+            comments="A calm, reliable PDF annotator.\nYour original PDF is never modified.",
+            license_type=Gtk.License.MIT_X11 if hasattr(Gtk.License, "MIT_X11") else Gtk.License.UNKNOWN)
+        about.present(self.get_active_window())
+
+    def save_settings(self) -> None:
+        try:
+            self.settings.save()
+        except OSError as e:
+            log.error("could not save settings: %s", e)
+
     # ------------------------------------------------------------ durability
     def save_all(self, close: bool = False) -> None:
         for w in self.windows():
@@ -99,6 +122,7 @@ class Application(Adw.Application):
                     w.close_document()
                 elif w.view is not None:
                     w.view.save_now(force_backup=True)
+                    w.view.flush()
             except Exception:  # noqa: BLE001 — never let one window block the others
                 log.exception("saving window failed")
 

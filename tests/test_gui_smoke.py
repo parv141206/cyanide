@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from cyanide.persistence import Session
+from cyanide.project import Project
 
 from .helpers import make_pdf
 
@@ -32,8 +32,12 @@ SCRIPT = textwrap.dedent("""
     for i in $(seq 100); do [ -S $XDG_RUNTIME_DIR/cy-smoke ] && break; sleep 0.1; done
     GTK_A11Y=none WAYLAND_DISPLAY=cy-smoke GDK_BACKEND=wayland "$PY" -m cyanide "$PDF" &
     A=$!
-    # wait until the project is created (sidecar written on open)
-    for i in $(seq 150); do [ -f "$PDF.annot.json" ] && break; sleep 0.1; done
+    # wait until the project is created (sidecar or single-file workdir)
+    for i in $(seq 150); do
+      [ -f "$PDF.annot.json" ] && break
+      ls "$XDG_DATA_HOME"/cyanide/bundles/*/project.json >/dev/null 2>&1 && break
+      sleep 0.1
+    done
     sleep 2            # let pages render
     KIDS=$(pgrep -P $A | tr '\n' ' ')
     echo "KIDS=$KIDS"
@@ -48,11 +52,17 @@ SCRIPT = textwrap.dedent("""
 """)
 
 
-def test_app_opens_pdf_and_quits_cleanly_on_sigterm(tmp_path):
-    pdf = make_pdf(tmp_path / "smoke.pdf", pages=5)
+@pytest.mark.parametrize("mode", ["bundle", "sidecar"])
+def test_app_opens_pdf_and_quits_cleanly_on_sigterm(tmp_path, mode):
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    pdf = make_pdf(docs / "smoke.pdf", pages=5)
     original = pdf.read_bytes()
+    cfg = tmp_path / "cfg"
+    (cfg / "cyanide").mkdir(parents=True)
+    (cfg / "cyanide" / "settings.json").write_text('{"storage_mode": "%s"}' % mode)
     env = dict(os.environ, PY=sys.executable, PDF=str(pdf), PYTHONPATH=str(ROOT),
-               XDG_DATA_HOME=str(tmp_path / "xdg"))
+               XDG_DATA_HOME=str(tmp_path / "xdg"), XDG_CONFIG_HOME=str(cfg))
     out = subprocess.run(["dbus-run-session", "--", "bash", "-c", SCRIPT], cwd=ROOT, env=env,
                          capture_output=True, text=True, timeout=90)
     assert "EXIT=0" in out.stdout, out.stdout + out.stderr[-3000:]
@@ -62,7 +72,13 @@ def test_app_opens_pdf_and_quits_cleanly_on_sigterm(tmp_path):
     kids = out.stdout.split("KIDS=")[1].split("\n")[0].split()
     assert len(kids) >= 2, "render worker processes should have been running"
     assert pdf.read_bytes() == original
-    # sidecar valid, lock released, recent list recorded
-    with Session.open(pdf, 5) as s:
-        assert len(s.doc.pages) == 5
+    # project valid and lock released; recent list recorded
+    p = Project.open(pdf, home=tmp_path / "xdg" / "cyanide", default_mode=mode)
+    assert p.mode == mode and len(p.session.doc.pages) == 5
+    p.close()
+    names = sorted(x.name for x in docs.iterdir())
+    if mode == "bundle":  # just reading leaves nothing next to the PDF
+        assert names == ["smoke.pdf"]
+    else:
+        assert "smoke.pdf.annot.json" in names
     assert (tmp_path / "xdg" / "cyanide" / "recent.json").exists()

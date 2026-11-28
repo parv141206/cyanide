@@ -119,6 +119,7 @@ def test_sigkill_never_loses_acknowledged_changes(tmp_path, seed):
 
     # rebuild the same edits in pure memory up to the recovered sequence number
     ref_doc = Document.new(loaded["pdf"]["sha256"], "doc.pdf", 3)
+    ref_doc.project_id = loaded["project_id"]
     editor = PureEditor(ref_doc)
     rng = random.Random(seed)
     image_ref = hashlib.sha256(TINY_PNG).hexdigest() + ".png"

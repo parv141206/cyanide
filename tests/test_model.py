@@ -145,3 +145,30 @@ def test_history():
     assert len(doc) == 0
     h.pop_redo().apply(doc)
     assert len(doc) == 1
+
+
+def test_schema_v1_migrates_to_v2(tmp_path):
+    import hashlib
+    import json
+
+    from cyanide.persistence import sidecar
+    from cyanide.persistence.sidecar import _canonical
+    doc = doc3()
+    AddAnnots((TextAnnot(page_id="src-1", text="old"),)).apply(doc)
+    body = document_to_dict(doc)
+    del body["project_id"]
+    env = {"schema_version": 1, "app": "cyanide", "saved_at": 0,
+           "checksum": hashlib.sha256(_canonical(body)).hexdigest(), "document": body}
+    migrated = sidecar.decode(json.dumps(env).encode())
+    assert migrated.project_id and len(migrated) == 1
+    again = sidecar.decode(json.dumps(env).encode())
+    assert again.project_id == migrated.project_id  # deterministic
+
+
+def test_newer_schema_is_refused():
+    import json
+
+    from cyanide.persistence import sidecar
+    env = {"schema_version": 99, "app": "cyanide", "checksum": "x", "document": {}}
+    with pytest.raises(sidecar.SidecarError):
+        sidecar.decode(json.dumps(env).encode())
