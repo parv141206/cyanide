@@ -18,7 +18,7 @@
   --sidebar-backdrop-color: var(--sidebar-bg-color);
   --sidebar-bg-color: #2a2725;
 
-  --cy-float-bg: rgb(54 50 46 / 92%);
+  --cy-float-bg: rgb(54 50 46);
   --cy-float-border: rgb(255 240 225 / 8%);
   --cy-float-shadow: 0 1px 2px rgb(0 0 0 / 30%), 0 8px 24px rgb(0 0 0 / 35%);
 }

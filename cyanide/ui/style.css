@@ -6,7 +6,7 @@
 /* Floating-surface tokens derived from whatever theme is active
  * (libadwaita, a user theme, or the Warm palette). */
 :root {
-  --cy-float-bg: color-mix(in srgb, var(--popover-bg-color) 94%, transparent);
+  --cy-float-bg: var(--popover-bg-color);
   --cy-float-border: color-mix(in srgb, var(--window-fg-color) 9%, transparent);
   --cy-float-shadow: 0 1px 2px rgb(0 0 0 / 10%), 0 6px 20px rgb(0 0 0 / 16%);
 }
