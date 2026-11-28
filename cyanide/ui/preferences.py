@@ -58,6 +58,15 @@ class PreferencesDialog(Adw.PreferencesDialog):
         self.appearance.connect("notify::selected", self._on_appearance)
         look.add(self.appearance)
 
+        pages = Adw.PreferencesGroup(title="Pages")
+        page.add(pages)
+        self.blank = Adw.ComboRow(title="Blank Pages",
+                                  subtitle="Background for pages you insert",
+                                  model=Gtk.StringList.new(["Plain", "Lined", "Grid"]))
+        self.blank.set_selected(["plain", "lined", "grid"].index(s.blank_background))
+        self.blank.connect("notify::selected", self._on_blank)
+        pages.add(self.blank)
+
         nav = Adw.PreferencesGroup(title="Scrolling")
         page.add(nav)
         row = Adw.ActionRow(title="Scroll Speed",
@@ -77,6 +86,10 @@ class PreferencesDialog(Adw.PreferencesDialog):
         mode = STORAGE_MODES[row.get_selected()]
         self.app.settings.storage_mode = mode
         row.set_subtitle(_storage_subtitle(mode))
+        self.app.save_settings()
+
+    def _on_blank(self, row: Adw.ComboRow, _p) -> None:
+        self.app.settings.blank_background = ["plain", "lined", "grid"][row.get_selected()]
         self.app.save_settings()
 
     def _on_style(self, row: Adw.ComboRow, _p) -> None:

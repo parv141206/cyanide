@@ -40,7 +40,8 @@ DEFAULTS: dict[str, dict] = {
     "underline": {"color": "#ff0000", "style": "underline"},
     "pen": {"color": "#000000", "width": 2.0, "smoothing": 0.5},
     "shapes": {"color": "#ff0000", "width": 2.0, "shape": "rect", "fill": False},
-    "text": {"color": "#000000", "size": 12.0, "font": "Sans"},
+    "text": {"color": "#000000", "size": 14.0, "font": "Excalifont"},
+    "textselect": {},
     "eraser": {},
 }
 
@@ -287,6 +288,73 @@ class UnderlineTool(MarkupTool):
     name, label = "underline", "Underline"
 
 
+# ------------------------------------------------------------ select text
+
+class TextSelectTool(Tool):
+    """Plain text selection, like any PDF viewer. Ctrl+C copies; the dock
+    offers one-click highlight / underline / strikeout of the selection."""
+    name, label, cursor = "textselect", "Select Text", "text"
+
+    def __init__(self, ed: "Editor") -> None:
+        super().__init__(ed)
+        self.page = -1
+        self.start = Point(0, 0)
+        self.dragging = False
+
+    @property
+    def busy(self) -> bool:
+        return self.dragging
+
+    def _words(self, i: int):
+        src = self.ed.source_index(i)
+        return self.ed.text.words(src) if src is not None else []
+
+    def motion(self, p: Ptr) -> None:
+        i = self.ed.page_at(p)
+        over = i is not None and word_index_at(self._words(i), self.ed.to_page(i, p),
+                                               exact=True, slop=2.5) is not None
+        self.ed.set_cursor("text" if over else "default")
+
+    def press(self, p: Ptr) -> None:
+        i = self.ed.page_at(p)
+        self.ed.set_text_selection(None)
+        if i is None:
+            return
+        self.page, self.start = i, self.ed.to_page(i, p)
+        self.dragging = True
+
+    def drag(self, p: Ptr) -> None:
+        if not self.dragging:
+            return
+        words = self._words(self.page)
+        if word_index_at(words, self.start, exact=False) is None:
+            return
+        sel = select_words(words, self.start, self.ed.to_page(self.page, p))
+        self.ed.set_text_selection((self.page, sel) if sel else None, notify=False)
+
+    def release(self, p: Ptr) -> None:
+        self.dragging = False
+        self.ed.set_text_selection(self.ed.text_selection)  # announce the final selection
+
+    def double_click(self, p: Ptr) -> None:
+        i = self.ed.page_at(p)
+        if i is None:
+            return
+        pt = self.ed.to_page(i, p)
+        words = self._words(i)
+        k = word_index_at(words, pt, exact=True, slop=2.5)
+        if k is not None:
+            w = words[k]
+            self.ed.set_text_selection((i, Selection((w.rect,), w.text)))
+
+    def cancel(self) -> None:
+        self.dragging = False
+
+    def deactivate(self) -> None:
+        self.dragging = False
+        self.ed.set_text_selection(None)
+
+
 # ----------------------------------------------------------------- shapes
 
 def constrain(shape: str, s: Point, e: Point) -> Point:
@@ -375,11 +443,11 @@ class TextTool(Tool):
         spec = self.ed.spec(i)
         width = max(80.0, min(240.0, spec.width - pt.x - 12))
         top = pt.y - size * 0.75
-        height = annot_render.measure_text_height("", size, self.opts.get("font", "Sans"), width)
+        height = annot_render.measure_text_height("", size, self.opts.get("font", "Excalifont"), width)
         a = TextAnnot(page_id=self.ed.page_id(i),
                       rect=Rect(pt.x - annot_render.TEXT_PAD, top, pt.x + width, top + height),
                       text="", font_size=size, color=self.opts["color"],
-                      font_family=self.opts.get("font", "Sans"))
+                      font_family=self.opts.get("font", "Excalifont"))
         self.ed.edit_text(a, is_new=True)
 
 
@@ -738,8 +806,9 @@ def _rrect(cr: cairo.Context, r: Rect, rad: float) -> None:
     annot_render._round_rect(cr, r.x0, r.y0, r.width, r.height, rad)
 
 
-TOOL_CLASSES = [SelectTool, MarkupTool, UnderlineTool, PenTool, ShapeTool, TextTool, EraserTool]
-TOOL_KEYS = {"select": "v", "highlight": "h", "underline": "u", "pen": "p", "shapes": "s",
-             "text": "t", "eraser": "e"}
+TOOL_CLASSES = [SelectTool, TextSelectTool, MarkupTool, UnderlineTool, PenTool, ShapeTool,
+                TextTool, EraserTool]
+TOOL_KEYS = {"select": "v", "textselect": "x", "highlight": "h", "underline": "u", "pen": "p",
+             "shapes": "s", "text": "t", "eraser": "e"}
 
 __all__ = ["PALETTE", "DEFAULTS", "TOOL_CLASSES", "TOOL_KEYS", "Ptr", "Tool", "topmost"]

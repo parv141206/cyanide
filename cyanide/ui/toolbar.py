@@ -14,13 +14,15 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
-from gi.repository import Gdk, GLib, Gtk  # noqa: E402
+gi.require_version("Adw", "1")
+from gi.repository import Adw, Gdk, GLib, Gtk  # noqa: E402
 
 from .editor import Editor  # noqa: E402
 from .tools import PALETTE, TOOL_KEYS  # noqa: E402
 
 TOOLS = [
     ("select", "cyanide-pointer-symbolic", "Select"),
+    ("textselect", "cyanide-text-select-symbolic", "Select Text"),
     ("highlight", "cyanide-highlighter-symbolic", "Highlight"),
     ("underline", "format-text-underline-symbolic", "Underline / Strikeout"),
     ("pen", "document-edit-symbolic", "Pen"),
@@ -33,7 +35,7 @@ WIDTHS = {"pen": [1.0, 2.0, 3.5, 6.0, 10.0], "shapes": [1.0, 2.0, 3.5, 6.0],
 SHAPES = [("line", "cyanide-line-symbolic", "Line"), ("arrow", "cyanide-arrow-symbolic", "Arrow"),
           ("rect", "cyanide-rect-symbolic", "Rectangle"),
           ("ellipse", "cyanide-ellipse-symbolic", "Ellipse")]
-FONTS = ["Sans", "Serif", "Monospace"]
+FONTS = ["Excalifont", "Sans", "Serif", "Monospace"]
 OTHER_FONT = "Other…"
 
 
@@ -118,6 +120,10 @@ class Toolbar(Gtk.Box):
             b.connect("toggled", self._on_tool_toggled, name)
             self.tool_buttons[name] = b
             bar.append(b)
+        img = self._icon_button("insert-image-symbolic", "Insert Image… (I, or paste with Ctrl+V)",
+                                None)
+        img.connect("clicked", lambda *_: self.ed.choose_image())
+        bar.append(img)
         self.delete_revealer = Gtk.Revealer(transition_type=Gtk.RevealerTransitionType.SLIDE_LEFT,
                                             transition_duration=180)
         del_box = Gtk.Box()
@@ -131,6 +137,7 @@ class Toolbar(Gtk.Box):
         editor.connect("tool-changed", lambda *_: self.sync())
         editor.connect("selection-changed", lambda *_: self.sync())
         editor.connect("options-changed", lambda *_: self.sync())
+        editor.connect("text-selection-changed", lambda *_: self.sync())
         editor.connect("history-changed", lambda *_: self._on_history())
         self.sync()
 
@@ -208,6 +215,25 @@ class Toolbar(Gtk.Box):
             return out
         if name == "eraser":
             return []
+        if name == "textselect":
+            if self.ed.text_selection is None:
+                return []
+            row = Gtk.Box(spacing=2)
+            for label, icon, cb in (
+                    ("Copy", "edit-copy-symbolic", lambda: self.ed.copy_text_selection()),
+                    ("Highlight", "cyanide-highlighter-symbolic",
+                     lambda: self.ed.markup_text_selection("highlight")),
+                    ("Underline", "format-text-underline-symbolic",
+                     lambda: self.ed.markup_text_selection("underline")),
+                    ("Strikeout", "format-text-strikethrough-symbolic",
+                     lambda: self.ed.markup_text_selection("strikeout"))):
+                b = Gtk.Button(tooltip_text=label, valign=Gtk.Align.CENTER)
+                content = Adw.ButtonContent(icon_name=icon, label=label)
+                b.set_child(content)
+                b.add_css_class("chip")
+                b.connect("clicked", lambda _b, f=cb: f())
+                row.append(b)
+            return [row]
         out.append(self._swatches(o.get("color")))
         if name == "highlight":
             out.append(self._toggle_chip("Snap to text (off: freehand everywhere)", "Snap",
@@ -230,7 +256,7 @@ class Toolbar(Gtk.Box):
                                          lambda v: self.ed.set_tool_option(name, "fill", v)))
         elif name == "text":
             out.append(self._font_controls(
-                o.get("font", "Sans"), o["size"],
+                o.get("font", "Excalifont"), o["size"],
                 lambda fam: self.ed.set_tool_option(name, "font", fam, notify=False),
                 lambda sz: self.ed.set_tool_option(name, "size", sz, notify=False)))
         return out

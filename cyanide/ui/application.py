@@ -26,6 +26,8 @@ ACCELS = {
     "win.zoom-reset": ["<Control>0", "<Control>KP_0"],
     "win.zoom-fit": ["<Control>9"],
     "win.save": ["<Control>s"],
+    "win.toggle-sidebar": ["F9"],
+    "win.find": ["<Control>f"],
     "win.save-as": ["<Control><Shift>s"],
     "win.undo": ["<Control>z"],
     "win.redo": ["<Control><Shift>z", "<Control>y"],
@@ -48,6 +50,8 @@ class Application(Adw.Application):
     # ------------------------------------------------------------ lifecycle
     def do_startup(self) -> None:
         Adw.Application.do_startup(self)
+        from ..fonts import register_bundled_fonts
+        register_bundled_fonts()
         self._load_css()
         self.apply_style()
         icons = Path(__file__).parent / "icons"

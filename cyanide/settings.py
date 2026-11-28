@@ -34,6 +34,7 @@ class Settings:
     custom_colors: list[str] = field(default_factory=list)
     # per-tool options (colour, width, shape…); validated by the tools themselves
     tools: dict = field(default_factory=dict)
+    blank_background: str = "plain"   # default for inserted pages: plain / lined / grid
     last_tool: str = "select"
 
     @staticmethod
@@ -62,6 +63,8 @@ class Settings:
         if isinstance(raw.get("tools"), dict):
             s.tools = {k: v for k, v in raw["tools"].items()
                        if isinstance(k, str) and isinstance(v, dict)}
+        if raw.get("blank_background") in ("plain", "lined", "grid"):
+            s.blank_background = raw["blank_background"]
         if isinstance(raw.get("last_tool"), str):
             s.last_tool = raw["last_tool"]
         return s
