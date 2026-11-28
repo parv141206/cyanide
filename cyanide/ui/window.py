@@ -1,0 +1,275 @@
+"""Main window: header bar, start page, and the open document."""
+
+from __future__ import annotations
+
+import logging
+import threading
+from pathlib import Path
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
+
+from ..pdf.info import PdfInfo, read_info  # noqa: E402
+from ..persistence import ProjectLocked, Session, SidecarDamaged  # noqa: E402
+from ..persistence import backups as backups_mod  # noqa: E402
+from . import recent  # noqa: E402
+from .document_view import DocumentView  # noqa: E402
+
+log = logging.getLogger(__name__)
+
+
+class Window(Adw.ApplicationWindow):
+    __gtype_name__ = "CyanideWindow"
+
+    def __init__(self, app: Adw.Application) -> None:
+        super().__init__(application=app, title="Cyanide")
+        self.set_default_size(1120, 820)
+        self.set_size_request(360, 360)
+        self.view: DocumentView | None = None
+        self.pdf_path: Path | None = None
+        self._opening = False
+        self._closing = False
+
+        # --- header bar
+        self.header = Adw.HeaderBar()
+        self.title = Adw.WindowTitle(title="Cyanide", subtitle="")
+        self.header.set_title_widget(self.title)
+
+        open_btn = Gtk.Button(icon_name="document-open-symbolic", tooltip_text="Open… (Ctrl+O)",
+                              action_name="win.open")
+        self.header.pack_start(open_btn)
+
+        self.save_status = Gtk.Label(label="Saved")
+        self.save_status.add_css_class("save-status")
+        self.header.pack_end(self.save_status)
+        self._status_timer = 0
+
+        # --- banner for "PDF changed since annotating"
+        self.banner = Adw.Banner(revealed=False, button_label="Keep Annotations")
+        self.banner.connect("button-clicked", self._accept_pdf_change)
+
+        # --- content stack
+        self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE,
+                               transition_duration=200)
+        self.stack.add_named(self._build_start_page(), "start")
+        loading = Adw.Spinner(halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER,
+                              width_request=32, height_request=32)
+        self.stack.add_named(loading, "loading")
+
+        toolbar_view = Adw.ToolbarView()
+        toolbar_view.add_top_bar(self.header)
+        toolbar_view.add_top_bar(self.banner)
+        toolbar_view.set_content(self.stack)
+        self.toasts = Adw.ToastOverlay(child=toolbar_view)
+        self.set_content(self.toasts)
+        self.add_css_class("cyanide")
+
+        # --- actions
+        self._action("open", lambda *_: self.choose_file())
+        self._action("zoom-in", lambda *_: self.view and self.view.canvas.zoom_in())
+        self._action("zoom-out", lambda *_: self.view and self.view.canvas.zoom_out())
+        self._action("zoom-reset", lambda *_: self.view and self.view.canvas.zoom_reset())
+        self._action("zoom-fit", lambda *_: self.view and self.view.canvas.set_fit_width())
+
+        # --- drag & drop a PDF onto the window
+        drop = Gtk.DropTarget.new(Gio.File, Gdk.DragAction.COPY)
+        drop.connect("drop", self._on_drop)
+        self.add_controller(drop)
+
+        # --- durability hooks
+        self.connect("notify::is-active", self._on_active_changed)
+        self.connect("close-request", self._on_close_request)
+
+    def _action(self, name: str, cb) -> Gio.SimpleAction:
+        a = Gio.SimpleAction.new(name, None)
+        a.connect("activate", cb)
+        self.add_action(a)
+        return a
+
+    # ---------------------------------------------------------- start page
+    def _build_start_page(self) -> Gtk.Widget:
+        page = Adw.StatusPage(icon_name="document-edit-symbolic", title="Cyanide",
+                              description="Open a PDF to start annotating.\n"
+                                          "Your notes are saved automatically, next to the file.")
+        page.add_css_class("start-page")
+        btn = Gtk.Button(label="Open PDF…", halign=Gtk.Align.CENTER, action_name="win.open")
+        btn.add_css_class("pill")
+        btn.add_css_class("suggested-action")
+        page.set_child(btn)
+        return page
+
+    # ------------------------------------------------------------ opening
+    def choose_file(self) -> None:
+        dialog = Gtk.FileDialog(title="Open PDF", modal=True)
+        f = Gtk.FileFilter(name="PDF documents")
+        f.add_mime_type("application/pdf")
+        f.add_suffix("pdf")
+        filters = Gio.ListStore.new(Gtk.FileFilter)
+        filters.append(f)
+        dialog.set_filters(filters)
+        dialog.set_default_filter(f)
+        if self.pdf_path is not None:
+            dialog.set_initial_folder(Gio.File.new_for_path(str(self.pdf_path.parent)))
+        dialog.open(self, None, self._on_file_chosen)
+
+    def _on_file_chosen(self, dialog: Gtk.FileDialog, result: Gio.AsyncResult) -> None:
+        try:
+            gfile = dialog.open_finish(result)
+        except GLib.Error:
+            return  # cancelled
+        if gfile is not None and gfile.get_path():
+            self.get_application().open_path(Path(gfile.get_path()), self)
+
+    def _on_drop(self, _target: Gtk.DropTarget, value: Gio.File, _x: float, _y: float) -> bool:
+        path = value.get_path()
+        if not path or not path.lower().endswith(".pdf"):
+            self.toast("Only PDF files can be opened")
+            return False
+        self.get_application().open_path(Path(path), self)
+        return True
+
+    @property
+    def is_empty(self) -> bool:
+        return self.view is None and not self._opening
+
+    def load(self, path: Path, *, recover_from: Path | None = None,
+             start_fresh: bool = False) -> None:
+        """Open ``path`` in this (empty) window. Heavy work runs off the main thread."""
+        self._opening = True
+        self.pdf_path = path
+        self.stack.set_visible_child_name("loading")
+        self.title.set_title(path.name)
+        self.title.set_subtitle("")
+
+        def work() -> None:
+            try:
+                info = read_info(path)
+                session = Session.open(path, info.page_count, recover_from=recover_from,
+                                       start_fresh=start_fresh)
+                GLib.idle_add(self._loaded, path, info, session)
+            except Exception as e:  # noqa: BLE001 — every failure is reported to the user
+                GLib.idle_add(self._load_failed, path, e)
+
+        threading.Thread(target=work, daemon=True, name="cyanide-open").start()
+
+    def _loaded(self, path: Path, info: PdfInfo, session: Session) -> bool:
+        self._opening = False
+        if self._closing:  # window was closed while the file was loading
+            session.close()
+            return False
+        self.view = DocumentView(session, info)
+        self.view.connect("saved", lambda *_: self.flash_saved())
+        self.view.connect("save-failed", lambda _v, msg: self.toast(
+            "Couldn’t save — your changes are safe in the recovery journal. " + msg[:80]))
+        self.view.connect("page-changed", self._on_page_changed)
+        self.stack.add_named(self.view, "doc")
+        self.stack.set_visible_child_name("doc")
+        self.title.set_title(info.title or path.name)
+        self.title.set_tooltip_text(str(path))
+        self.view.canvas.grab_focus()
+        recent.add(path, info.title)
+        r = session.report
+        if r.pdf_changed:
+            self.banner.set_title("This PDF changed since you annotated it. "
+                                  "Check that your notes are still in the right place.")
+            self.banner.set_revealed(True)
+        if r.restored_from_backup:
+            self.toast(f"Restored from backup; recovered {r.journal_replayed} later changes")
+        elif r.journal_replayed:
+            self.toast(f"Recovered {r.journal_replayed} unsaved changes from last time")
+        if r.journal_problem:
+            log.warning("journal: %s", r.journal_problem)
+        if session.paths.fallback and r.created_new:
+            self.toast("This folder is read-only — notes are kept in your data folder")
+        return False
+
+    def _load_failed(self, path: Path, error: Exception) -> bool:
+        self._opening = False
+        if isinstance(error, SidecarDamaged):
+            self._ask_recovery(path, error)
+            return False
+        self.stack.set_visible_child_name("start")
+        self.title.set_title("Cyanide")
+        self.pdf_path = None
+        if isinstance(error, ProjectLocked):
+            self.toast(f"{path.name} is already open")
+        elif isinstance(error, PermissionError):
+            self.toast(str(error))
+        else:
+            log.exception("could not open %s", path, exc_info=error)
+            self.toast(f"Couldn’t open {path.name}: {error}")
+        return False
+
+    def _ask_recovery(self, path: Path, err: SidecarDamaged) -> None:
+        if err.backups:
+            b, doc = err.backups[0]
+            body = (f"Cyanide couldn’t read the saved notes for “{path.name}” ({err.reason}).\n\n"
+                    f"The newest good backup is from {backups_mod.age_text(b)} and has "
+                    f"{len(doc)} annotations. Any later changes in the recovery journal "
+                    f"will be replayed on top.")
+        else:
+            body = (f"Cyanide couldn’t read the saved notes for “{path.name}” ({err.reason}) "
+                    f"and found no backup.\n\nStarting empty keeps the damaged file "
+                    f"next to the PDF so nothing is deleted.")
+        dlg = Adw.AlertDialog(heading="Saved Notes Are Damaged", body=body)
+        dlg.add_response("cancel", "Cancel")
+        dlg.add_response("fresh", "Start Empty")
+        dlg.set_response_appearance("fresh", Adw.ResponseAppearance.DESTRUCTIVE)
+        if err.backups:
+            dlg.add_response("restore", "Restore Backup")
+            dlg.set_response_appearance("restore", Adw.ResponseAppearance.SUGGESTED)
+            dlg.set_default_response("restore")
+        dlg.set_close_response("cancel")
+
+        def done(d: Adw.AlertDialog, res: Gio.AsyncResult) -> None:
+            choice = d.choose_finish(res)
+            if choice == "restore":
+                self.load(path, recover_from=err.backups[0][0].path)
+            elif choice == "fresh":
+                self.load(path, start_fresh=True)
+            else:
+                self.stack.set_visible_child_name("start")
+                self.title.set_title("Cyanide")
+                self.pdf_path = None
+        dlg.choose(self, None, done)
+
+    def _accept_pdf_change(self, _banner: Adw.Banner) -> None:
+        if self.view:
+            self.view.session.accept_pdf_change()
+        self.banner.set_revealed(False)
+
+    def _on_page_changed(self, _view: DocumentView, index: int, total: int) -> None:
+        self.title.set_subtitle(f"Page {index + 1} of {total}")
+
+    # ------------------------------------------------------------ feedback
+    def toast(self, text: str) -> None:
+        self.toasts.add_toast(Adw.Toast(title=GLib.markup_escape_text(text), timeout=4))
+
+    def flash_saved(self) -> None:
+        self.save_status.add_css_class("visible")
+        if self._status_timer:
+            GLib.source_remove(self._status_timer)
+        self._status_timer = GLib.timeout_add(1600, self._hide_saved)
+
+    def _hide_saved(self) -> bool:
+        self._status_timer = 0
+        self.save_status.remove_css_class("visible")
+        return False
+
+    # ---------------------------------------------------------- durability
+    def _on_active_changed(self, *_a: object) -> None:
+        if not self.is_active() and self.view is not None:
+            self.view.save_now()
+
+    def _on_close_request(self, _win: Gtk.Window) -> bool:
+        self._closing = True
+        self.close_document()
+        return False  # always allow closing; everything is saved
+
+    def close_document(self) -> None:
+        if self.view is not None:
+            view, self.view = self.view, None
+            view.close()

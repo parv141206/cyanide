@@ -2,4 +2,39 @@
 
 A calm, reliable PDF annotator for GNOME (GTK4 + libadwaita + PyMuPDF).
 
-Work in progress — see the phase list in the git history.
+Your PDF is never modified. Notes live in a sidecar next to it
+(`paper.pdf.annot.json` + `paper.pdf.annot/`), saved automatically and
+atomically, with rotating backups and a crash journal.
+
+## Requirements (Arch Linux)
+
+```sh
+sudo pacman -S --needed python-gobject gtk4 libadwaita python-pymupdf python-pytest python-cairo
+```
+
+## Run (from the source tree)
+
+```sh
+python -m cyanide [file.pdf]
+```
+
+Shortcuts so far: Ctrl+O open · Ctrl+scroll / pinch zoom · Ctrl+= / Ctrl+- zoom ·
+Ctrl+0 actual size · Ctrl+9 fit width · PgUp/PgDn/Space/Home/End scroll ·
+Ctrl+N new window · Ctrl+W close · Ctrl+Q quit. You can also drop a PDF on the window.
+
+Cyanide applies its own warm palette above `~/.config/gtk-4.0/gtk.css` so the
+window matches the canvas. Set `CYANIDE_FOLLOW_GTK_THEME=1` to let your GTK
+theme win instead.
+
+## Tests
+
+```sh
+python -m pytest            # includes a headless GUI smoke test if mutter is installed
+```
+
+## Developer tools
+
+```sh
+python -m cyanide.devtools info|note|recover file.pdf   # inspect / repair a project
+CYANIDE_LOG=info python -m cyanide file.pdf             # verbose logging
+```
