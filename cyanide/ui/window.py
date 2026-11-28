@@ -12,8 +12,8 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
 
-from ..pdf.info import PdfInfo, read_info  # noqa: E402
-from ..persistence import ProjectLocked, Session, SidecarDamaged  # noqa: E402
+from ..persistence import ProjectLocked, SidecarDamaged  # noqa: E402
+from ..project import SIDECAR, BundleDamaged, Project  # noqa: E402
 from ..persistence import backups as backups_mod  # noqa: E402
 from . import recent  # noqa: E402
 from .document_view import DocumentView  # noqa: E402
@@ -41,6 +41,18 @@ class Window(Adw.ApplicationWindow):
         open_btn = Gtk.Button(icon_name="document-open-symbolic", tooltip_text="Open… (Ctrl+O)",
                               action_name="win.open")
         self.header.pack_start(open_btn)
+
+        menu = Gio.Menu()
+        section = Gio.Menu()
+        section.append("New Window", "app.new-window")
+        section.append("Preferences", "app.preferences")
+        menu.append_section(None, section)
+        about = Gio.Menu()
+        about.append("About Cyanide", "app.about")
+        menu.append_section(None, about)
+        main_menu = Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu,
+                                   tooltip_text="Main Menu", primary=True)
+        self.header.pack_end(main_menu)
 
         self.save_status = Gtk.Label(label="Saved")
         self.save_status.add_css_class("save-status")
@@ -136,41 +148,59 @@ class Window(Adw.ApplicationWindow):
         return self.view is None and not self._opening
 
     def load(self, path: Path, *, recover_from: Path | None = None,
-             start_fresh: bool = False) -> None:
+             start_fresh: bool = False, force_sidecar: bool = False) -> None:
         """Open ``path`` in this (empty) window. Heavy work runs off the main thread."""
         self._opening = True
         self.pdf_path = path
         self.stack.set_visible_child_name("loading")
         self.title.set_title(path.name)
         self.title.set_subtitle("")
+        default_mode = SIDECAR if force_sidecar else self.get_application().settings.storage_mode
 
         def work() -> None:
             try:
-                info = read_info(path)
-                session = Session.open(path, info.page_count, recover_from=recover_from,
-                                       start_fresh=start_fresh)
-                GLib.idle_add(self._loaded, path, info, session)
+                project = Project.open(path, default_mode=default_mode,
+                                       recover_from=recover_from, start_fresh=start_fresh,
+                                       plain=force_sidecar)
+                GLib.idle_add(self._loaded, path, project)
             except Exception as e:  # noqa: BLE001 — every failure is reported to the user
                 GLib.idle_add(self._load_failed, path, e)
 
         threading.Thread(target=work, daemon=True, name="cyanide-open").start()
 
-    def _loaded(self, path: Path, info: PdfInfo, session: Session) -> bool:
+    def identities(self) -> set[Path]:
+        """Paths that should bring this window forward instead of opening again."""
+        out = {self.pdf_path} if self.pdf_path else set()
+        if self.view is not None:
+            out.add(self.view.project.path)
+            if self.view.project.source_pdf:
+                out.add(self.view.project.source_pdf)
+        return out
+
+    def _loaded(self, path: Path, project: Project) -> bool:
         self._opening = False
         if self._closing:  # window was closed while the file was loading
-            session.close()
+            project.close()
             return False
-        self.view = DocumentView(session, info)
+        session, info = project.session, project.info
+        self.view = DocumentView(project)
+        self.pdf_path = project.path
+        self.view.connect("bundle-written", self._on_bundle_written)
         self.view.connect("saved", lambda *_: self.flash_saved())
         self.view.connect("save-failed", lambda _v, msg: self.toast(
             "Couldn’t save — your changes are safe in the recovery journal. " + msg[:80]))
         self.view.connect("page-changed", self._on_page_changed)
         self.stack.add_named(self.view, "doc")
         self.stack.set_visible_child_name("doc")
-        self.title.set_title(info.title or path.name)
-        self.title.set_tooltip_text(str(path))
+        name = project.path.name
+        if name.lower().endswith(".cyanide.pdf"):
+            name = name[:-len(".cyanide.pdf")] + ".pdf"
+        self.title.set_title(info.title or name)
+        self.title.set_tooltip_text(str(project.path))
         self.view.canvas.grab_focus()
-        recent.add(path, info.title)
+        recent.add(project.path, info.title)
+        for note in project.notes:
+            self.toast(note)
         r = session.report
         if r.pdf_changed:
             self.banner.set_title("This PDF changed since you annotated it. "
@@ -190,6 +220,9 @@ class Window(Adw.ApplicationWindow):
         self._opening = False
         if isinstance(error, SidecarDamaged):
             self._ask_recovery(path, error)
+            return False
+        if isinstance(error, BundleDamaged):
+            self._ask_open_plain(path, error)
             return False
         self.stack.set_visible_child_name("start")
         self.title.set_title("Cyanide")
@@ -236,6 +269,35 @@ class Window(Adw.ApplicationWindow):
                 self.pdf_path = None
         dlg.choose(self, None, done)
 
+    def _ask_open_plain(self, path: Path, err: BundleDamaged) -> None:
+        dlg = Adw.AlertDialog(
+            heading="Can’t Read Cyanide Notes",
+            body=(f"“{path.name}” was saved by Cyanide, but the editable notes inside it are "
+                  f"damaged and no local copy exists.\n\nYou can still open it as a normal "
+                  f"PDF: its annotations stay visible, but they won’t be editable."))
+        dlg.add_response("cancel", "Cancel")
+        dlg.add_response("open", "Open as PDF")
+        dlg.set_response_appearance("open", Adw.ResponseAppearance.SUGGESTED)
+        dlg.set_default_response("open")
+        dlg.set_close_response("cancel")
+
+        def done(d: Adw.AlertDialog, res: Gio.AsyncResult) -> None:
+            if d.choose_finish(res) == "open":
+                self.load(path, force_sidecar=True)
+            else:
+                self._back_to_start()
+        dlg.choose(self, None, done)
+
+    def _back_to_start(self) -> None:
+        self.stack.set_visible_child_name("start")
+        self.title.set_title("Cyanide")
+        self.pdf_path = None
+
+    def _on_bundle_written(self, _view: DocumentView, ok: bool, msg: str) -> None:
+        if not ok:
+            self.toast("Couldn’t update the annotated PDF yet — your notes are safe; "
+                       "Cyanide will retry")
+
     def _accept_pdf_change(self, _banner: Adw.Banner) -> None:
         if self.view:
             self.view.session.accept_pdf_change()
@@ -262,7 +324,7 @@ class Window(Adw.ApplicationWindow):
     # ---------------------------------------------------------- durability
     def _on_active_changed(self, *_a: object) -> None:
         if not self.is_active() and self.view is not None:
-            self.view.save_now()
+            self.view.flush()
 
     def _on_close_request(self, _win: Gtk.Window) -> bool:
         self._closing = True

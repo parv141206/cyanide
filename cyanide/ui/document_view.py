@@ -1,8 +1,10 @@
-"""An open document: canvas + overlays + the session that persists it.
+"""An open document: canvas + overlays + the project that persists it.
 
-Owns autosave: every change schedules a debounced save (~1 s after the last
-change, but never later than 5 s after the first unsaved one). The window
-additionally saves on focus loss and on close.
+Owns autosave: every change is journaled immediately by the session; the
+sidecar is saved ~1 s after the last change (never later than 5 s after the
+first unsaved one). In single-file mode the ``.cyanide.pdf`` is regenerated
+in a background process a little later (see BundleWriter). The window also
+saves on focus loss and on close.
 """
 
 from __future__ import annotations
@@ -16,8 +18,9 @@ gi.require_version("Gtk", "4.0")
 from gi.repository import GLib, GObject, Gtk  # noqa: E402
 
 from ..model.commands import Command  # noqa: E402
-from ..pdf.info import PdfInfo  # noqa: E402
-from ..persistence import SaveError, Session  # noqa: E402
+from ..persistence import SaveError  # noqa: E402
+from ..project import BUNDLE, Project  # noqa: E402
+from .bundle_writer import BundleWriter  # noqa: E402
 from .canvas import CanvasPage, DocumentCanvas  # noqa: E402
 from .layout import PageSpec  # noqa: E402
 from .render_service import RenderService  # noqa: E402
@@ -34,20 +37,27 @@ class DocumentView(Gtk.Widget):
     __gsignals__ = {
         "saved": (GObject.SignalFlags.RUN_FIRST, None, ()),
         "save-failed": (GObject.SignalFlags.RUN_FIRST, None, (str,)),
+        "bundle-written": (GObject.SignalFlags.RUN_FIRST, None, (bool, str)),
         "page-changed": (GObject.SignalFlags.RUN_FIRST, None, (int, int)),
     }
 
-    def __init__(self, session: Session, info: PdfInfo) -> None:
+    def __init__(self, project: Project) -> None:
         super().__init__()
         self.set_layout_manager(Gtk.BinLayout())
-        self.session = session
-        self.info = info
+        self.project = project
+        self.session = project.session
+        self.info = project.info
         self._save_timer = 0
         self._first_unsaved: float | None = None
         self._save_error_shown = False
+        self._closed = False
+        self.bundle_writer: BundleWriter | None = None
+        if project.mode == BUNDLE:
+            self.bundle_writer = BundleWriter(
+                project, lambda ok, msg: self.emit("bundle-written", ok, msg))
 
-        self.renderer = RenderService(str(session.paths.pdf),
-                                      show_pdf_annots=not session.doc.pdf_annots_imported)
+        self.renderer = RenderService(str(project.render_path),
+                                      show_pdf_annots=not self.session.doc.pdf_annots_imported)
         self.canvas = DocumentCanvas()
         self.scroller = Gtk.ScrolledWindow(child=self.canvas)
         self.scroller.add_css_class("document-scroller")
@@ -135,18 +145,33 @@ class DocumentView(Gtk.Widget):
         self._save_error_shown = False
         if wrote:
             self.emit("saved")
+        if self.bundle_writer is not None:
+            self.bundle_writer.schedule()
         return True
 
+    def flush(self) -> None:
+        """Save everything promptly (window lost focus, logout…)."""
+        self.save_now()
+        if self.bundle_writer is not None:
+            self.bundle_writer.write_soon()
+
     def close(self) -> None:
-        """Final save + release everything. Safe to call twice."""
+        """Final save + bundle write + release everything. Safe to call twice."""
+        if self._closed:
+            return
+        self._closed = True
         if self._save_timer:
             GLib.source_remove(self._save_timer)
             self._save_timer = 0
         try:
-            self.session.close()
-        except SaveError as e:  # journal keeps the data; it's replayed next time
+            if self.bundle_writer is not None:
+                self.bundle_writer.finish()
+            self.project.close()
+        except Exception as e:  # noqa: BLE001 — journal/workdir keep the data
             log.error("final save failed: %s", e)
         finally:
+            if self.bundle_writer is not None:
+                self.bundle_writer.shutdown()
             self.renderer.shutdown()
 
 

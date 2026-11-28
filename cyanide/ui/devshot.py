@@ -31,9 +31,12 @@ def install(app: Adw.Application) -> None:
             hook = os.environ.get("CYANIDE_SNAPSHOT_HOOK")
             if hook:  # e.g. "zoom_in" — call a canvas method before shooting
                 view = getattr(win, "view", None)
-                if view is not None:
+                if view is not None or hook.startswith("app:"):
                     for item in hook.split(","):
                         name, _, arg = item.partition(":")
+                        if name == "app":
+                            app.activate_action(arg, None)
+                            continue
                         getattr(view.canvas, name)(*([int(arg)] if arg else []))
                 GLib.timeout_add(600, lambda: (save(win), app.quit_all()) and False)
                 return False
