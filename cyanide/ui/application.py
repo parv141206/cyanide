@@ -35,6 +35,7 @@ ACCELS = {
     "app.quit": ["<Control>q"],
     "app.new-window": ["<Control>n"],
     "app.preferences": ["<Control>comma"],
+    "app.shortcuts": ["<Control>question"],
 }
 
 
@@ -56,12 +57,18 @@ class Application(Adw.Application):
         sweep_stale_segments()
         self._load_css()
         self.apply_style()
-        icons = Path(__file__).parent / "icons"
-        Gtk.IconTheme.get_for_display(Gdk.Display.get_default()).add_search_path(str(icons))
+        theme = Gtk.IconTheme.get_for_display(Gdk.Display.get_default())
+        theme.add_search_path(str(Path(__file__).parent / "icons"))
+        # app icon when running from the source tree (installed copies use ~/.local)
+        dev_icons = Path(__file__).resolve().parent.parent.parent / "data" / "icons"
+        if dev_icons.is_dir():
+            theme.add_search_path(str(dev_icons))
+        Gtk.Window.set_default_icon_name(APP_ID)
         for name, cb in (("quit", lambda *_: self.quit_all()),
                          ("new-window", lambda *_: self.new_window().present()),
                          ("preferences", lambda *_: self.show_preferences()),
-                         ("about", lambda *_: self.show_about())):
+                         ("about", lambda *_: self.show_about()),
+                         ("shortcuts", lambda *_: self.show_shortcuts())):
             a = Gio.SimpleAction.new(name, None)
             a.connect("activate", cb)
             self.add_action(a)
@@ -117,9 +124,39 @@ class Application(Adw.Application):
     def show_about(self) -> None:
         about = Adw.AboutDialog(
             application_name="Cyanide", application_icon=APP_ID, version=__version__,
+            developer_name="Cyanide contributors",
             comments="A calm, reliable PDF annotator.\nYour original PDF is never modified.",
             license_type=Gtk.License.MIT_X11 if hasattr(Gtk.License, "MIT_X11") else Gtk.License.UNKNOWN)
         about.present(self.get_active_window())
+
+    def show_shortcuts(self) -> None:
+        dlg = Adw.ShortcutsDialog()
+        groups = [
+            ("Tools", [("Select", "v"), ("Select Text", "x"), ("Highlight", "h"),
+                       ("Underline / Strikeout", "u"), ("Pen", "p"), ("Shapes", "s"),
+                       ("Text", "t"), ("Eraser", "e"), ("Insert Image", "i"),
+                       ("Back to Select / Clear", "Escape")]),
+            ("Editing", [("Undo", "<Control>z"), ("Redo", "<Control><Shift>z"),
+                         ("Delete Selection", "Delete"), ("Nudge Selection", "Left Right Up Down"),
+                         ("Select All on Page", "<Control>a"), ("Copy Selected Text", "<Control>c"),
+                         ("Paste Image or Text", "<Control>v"),
+                         ("Straight Line / Square / Circle", "Shift"),
+                         ("Finish Text Box", "Escape")]),
+            ("Viewing", [("Zoom In", "<Control>plus"), ("Zoom Out", "<Control>minus"),
+                         ("Actual Size", "<Control>0"), ("Fit Width", "<Control>9"),
+                         ("Pages, Outline & Find", "F9"), ("Find", "<Control>f"),
+                         ("Next / Previous Match", "Return <Shift>Return")]),
+            ("Files", [("Open", "<Control>o"), ("Save Now", "<Control>s"),
+                       ("Save As", "<Control><Shift>s"), ("New Window", "<Control>n"),
+                       ("Preferences", "<Control>comma"), ("Close Window", "<Control>w"),
+                       ("Quit", "<Control>q")]),
+        ]
+        for title, items in groups:
+            sec = Adw.ShortcutsSection(title=title)
+            for label, accel in items:
+                sec.add(Adw.ShortcutsItem.new(label, accel))
+            dlg.add(sec)
+        dlg.present(self.get_active_window())
 
     def save_settings(self) -> None:
         try:

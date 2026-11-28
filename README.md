@@ -1,104 +1,101 @@
 # Cyanide
 
-A calm, reliable PDF annotator for GNOME (GTK4 + libadwaita + PyMuPDF).
+A calm, reliable PDF annotator for GNOME — GTK 4, libadwaita and PyMuPDF.
 
-Your PDF is never modified. Notes are saved automatically and atomically,
-with rotating backups and a crash journal, in one of two ways
-(Preferences → Saving):
+Highlight and underline text, draw with a smoothed pen, add shapes, text
+boxes and images, insert blank pages, search, and export — while your
+original PDF is never touched and every change is saved the moment you make it.
 
-* **Single PDF** (default): `paper.cyanide.pdf` next to the original — a normal
-  PDF whose annotations show in any viewer, with Cyanide's editable data
-  embedded so it reopens fully editable. Nothing is written until you
-  actually annotate. Working state lives in `~/.local/share/cyanide/bundles/`.
+## Install (Arch Linux)
+
+```sh
+sudo pacman -S --needed python-gobject gtk4 libadwaita python-pymupdf python-cairo
+./install.sh                # adds Cyanide to the app grid and "Open With"
+./install.sh --default-pdf  # …and makes it the default PDF app
+```
+
+Everything goes under `~/.local` (no root). `./uninstall.sh` removes the
+program and leaves all your notes alone. Running from the source tree also
+works: `python -m cyanide [file.pdf]`.
+
+## How your notes are stored
+
+Your PDF is opened read-only and never modified. Preferences → Saving picks
+how new documents are stored:
+
+* **Single PDF** (default): `paper.cyanide.pdf` next to the original — an
+  ordinary PDF whose annotations show in any viewer, with Cyanide's editable
+  data embedded, so it reopens fully editable (even on another computer).
+  Nothing is written until you actually annotate.
 * **Separate Files**: `paper.pdf.annot.json` + `paper.pdf.annot/` next to the PDF.
 
 Opening `paper.pdf` when `paper.cyanide.pdf` exists opens the annotated copy.
 
-## Requirements (Arch Linux)
+**Reliability.** Every change is appended to a crash journal (fsynced) before
+it counts as done; the project file is rewritten atomically (temp file →
+fsync → rename) about a second after you stop; 10 rotating backups are kept;
+a damaged project file is never silently replaced — Cyanide offers the newest
+good backup and keeps the damaged file. If the PDF itself changed since you
+annotated it, a banner tells you. Closing, logging out or a crash never loses
+work, and there is never a "save changes?" dialog.
 
-```sh
-sudo pacman -S --needed python-gobject gtk4 libadwaita python-pymupdf python-pytest python-cairo
-```
+## Using it
 
-## Run (from the source tree)
+The floating bar at the bottom holds the tools; the bar above it always shows
+the active tool's options (colours — the Xournal++ palette plus your own via
+＋ — widths, shapes, fonts and sizes).
 
-```sh
-python -m cyanide [file.pdf]
-```
-
-### Annotating
-
-The floating bar at the bottom holds the tools. Click a tool to use it;
-click it again (or right-click) for its options. The colour dot opens the
-palette (Xournal++ colours plus your own — ＋ to add, right-click to remove).
-
-| Key | Tool | Notes |
+| Key | Tool | |
 |---|---|---|
-| V | Select | click, Shift-click, or drag a box; drag to move (onto another page too), handles to resize (Shift keeps aspect), Del to delete, arrows nudge, Enter edits text, double-click edits text |
-| H | Highlight | snaps to text; where there's no text (or "Snap to text" is off) it's a freehand highlighter |
-| U | Underline / Strikeout | snaps to text; pick the style in its options |
-| P | Pen | smoothed freehand; Shift draws a straight line; width + smoothing in options |
-| S | Shapes | line, arrow, rectangle, ellipse; Shift = 45° lines / squares / circles; optional fill |
-| T | Text | click to add, click an existing box to edit; Esc or Ctrl+Enter finishes |
-| E | Eraser | removes whatever you touch |
-| X | Select Text | ordinary text selection; Ctrl+C copies; the dock turns it into a highlight/underline/strikeout |
-| I | Image | insert an image file; Ctrl+V pastes images (or text, as a text box); you can also drop image files on a page |
+| V | Select | click / Shift-click / drag a box; drag to move (even onto another page); handles resize (Shift keeps proportions); Del deletes; arrows nudge; double-click or Enter edits text |
+| X | Select Text | normal text selection; Ctrl+C copies; one click turns it into a highlight, underline or strikeout |
+| H | Highlight | snaps to text; freehand where there is no text (or with Snap off) |
+| U | Underline / Strikeout | snaps to text |
+| P | Pen | smoothed freehand; Shift draws a straight line |
+| S | Shapes | line, arrow, rectangle, ellipse; Shift = 45° / square / circle; optional fill |
+| T | Text | click to add, click a box to edit; Esc finishes |
+| E | Eraser | removes whatever you drag over |
+| I | Image | insert an image; Ctrl+V pastes images (or text, as a text box); drop image files on a page |
 
-Text boxes default to **Excalifont** (bundled; SIL Open Font License 1.1 —
-see `cyanide/ui/fonts/OFL.txt`). Exported PDFs embed the font, so other
-viewers show it too.
+Text boxes default to **Excalifont** (bundled, SIL Open Font License 1.1 —
+`cyanide/ui/fonts/OFL.txt`); exported PDFs embed the font so other viewers
+show it too.
 
-### Export and existing annotations
+**Sidebar (F9)** — Pages (thumbnails; right-click to insert a blank
+plain/lined/grid page before/after or delete one you inserted), Outline
+(collapsible; follows along as you read) and Find (Ctrl+F; Enter /
+Shift+Enter step through matches).
 
-The **Export** button in the header writes a copy:
+**Export** (header button) — *Annotated PDF* (real annotations, editable in
+Okular, Papers, Acrobat…), *Flattened PDF* (baked into the pages), or an
+*Editable Copy* (Ctrl+Shift+S). Ctrl+S saves immediately and shows where.
 
-* **Annotated PDF** — your notes as real PDF annotations (editable in
-  Okular, Papers, Acrobat…); images are placed into the page; text keeps its
-  font (embedded).
-* **Flattened PDF** — everything baked into the pages, for maximum
-  compatibility.
-* **Editable Copy (Save As)** — a `.cyanide.pdf` you can keep editing.
+**Existing annotations** in a PDF (highlights, underline/strikeout, ink,
+lines/arrows, rectangles, ellipses, free text) are imported the first time
+you open it and become editable — nothing is duplicated on export. Links,
+form fields, stamps and sticky notes stay as they are.
 
-Annotations already in a PDF (highlights, underline/strikeout, ink, lines and
-arrows, rectangles, ellipses, free text) are imported the first time you open
-it and become editable; nothing is duplicated on export. Links, form fields,
-stamps and sticky notes stay as they are.
+**Xournal++** — open or drop a `.xopp`: pen strokes, highlighter, text,
+images and blank pages are imported into `name.cyanide.pdf` next to it. If
+the background PDF has moved, Cyanide asks you to locate it.
 
-### Xournal++ files
+**Appearance** — Cyanide follows your GTK theme (including a custom
+`~/.config/gtk-4.0/gtk.css`). Preferences offers Light / Dark / System, a
+warm "paper on a desk" palette, scroll speed and the default blank-page style.
 
-Open a `.xopp` (or drop it on the window) to import it: pen strokes become
-ink, highlighter strokes become highlighter ink, text becomes text boxes,
-images become image notes, and blank (plain/lined/graph) pages become
-inserted pages. The background PDF is found where the `.xopp` says, or next
-to it; if it has moved, Cyanide asks you to locate it. The result is saved as
-`name.cyanide.pdf` next to the `.xopp`; the `.xopp` and its PDF are only read.
+All shortcuts: **Ctrl+?**.
 
-### Pages, outline and find
-
-F9 (or the sidebar button) shows **Pages** (thumbnails; right-click to insert
-a blank plain/lined/grid page before/after, or delete a page you inserted),
-**Outline** (the PDF's table of contents) and **Find** (Ctrl+F; Enter /
-Shift+Enter step through matches). Original PDF pages are never deleted.
-
-Ctrl+Z / Ctrl+Shift+Z (or Ctrl+Y) undo and redo everything. Middle-drag pans.
-
-Other shortcuts: Ctrl+O open · Ctrl+scroll / pinch zoom · Ctrl+= / Ctrl+- zoom ·
-Ctrl+0 actual size · Ctrl+9 fit width · PgUp/PgDn/Space/Home/End scroll ·
-Ctrl+N new window · Ctrl+W close · Ctrl+Q quit. You can also drop a PDF on the window.
-
-Cyanide follows your GTK theme (including a custom `~/.config/gtk-4.0/gtk.css`);
-the canvas reads its colours from the theme too. Preferences → Appearance can
-switch to Cyanide's own warm palette instead.
-
-## Tests
+## Development
 
 ```sh
-python -m pytest            # includes a headless GUI smoke test if mutter is installed
-```
-
-## Developer tools
-
-```sh
+python -m venv --system-site-packages .venv && .venv/bin/pip install pytest
+.venv/bin/python -m pytest          # ~100 tests; GUI tests run if mutter is installed
 python -m cyanide.devtools info|note|recover file.pdf   # inspect / repair a project
 CYANIDE_LOG=info python -m cyanide file.pdf             # verbose logging
 ```
+
+Layout: `cyanide/model` (pure data model, commands, schema) ·
+`cyanide/persistence` (atomic sidecar, journal, backups) · `cyanide/pdf`
+(rendering, export, import, bundles — PyMuPDF only) · `cyanide/project.py`
+(storage modes) · `cyanide/xopp.py` · `cyanide/ui` (everything GTK).
+Page rendering and PDF writing run in separate processes so the UI stays smooth.

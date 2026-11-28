@@ -36,6 +36,9 @@ class Settings:
     tools: dict = field(default_factory=dict)
     blank_background: str = "plain"   # default for inserted pages: plain / lined / grid
     last_tool: str = "select"
+    window_width: int = 1120
+    window_height: int = 820
+    window_maximized: bool = False
 
     @staticmethod
     def load(path: Path | None = None) -> "Settings":
@@ -65,6 +68,12 @@ class Settings:
                        if isinstance(k, str) and isinstance(v, dict)}
         if raw.get("blank_background") in ("plain", "lined", "grid"):
             s.blank_background = raw["blank_background"]
+        for k, lo, hi in (("window_width", 480, 10000), ("window_height", 400, 10000)):
+            v = raw.get(k)
+            if isinstance(v, int) and not isinstance(v, bool) and lo <= v <= hi:
+                setattr(s, k, v)
+        if isinstance(raw.get("window_maximized"), bool):
+            s.window_maximized = raw["window_maximized"]
         if isinstance(raw.get("last_tool"), str):
             s.last_tool = raw["last_tool"]
         return s

@@ -26,7 +26,10 @@ class Window(Adw.ApplicationWindow):
 
     def __init__(self, app: Adw.Application) -> None:
         super().__init__(application=app, title="Cyanide")
-        self.set_default_size(1120, 820)
+        st = app.settings
+        self.set_default_size(st.window_width, st.window_height)
+        if st.window_maximized:
+            self.maximize()
         self.set_size_request(360, 360)
         self.view: DocumentView | None = None
         self.pdf_path: Path | None = None
@@ -70,6 +73,7 @@ class Window(Adw.ApplicationWindow):
         section = Gio.Menu()
         section.append("New Window", "app.new-window")
         section.append("Preferences", "app.preferences")
+        section.append("Keyboard Shortcuts", "app.shortcuts")
         menu.append_section(None, section)
         about = Gio.Menu()
         about.append("About Cyanide", "app.about")
@@ -141,15 +145,9 @@ class Window(Adw.ApplicationWindow):
 
     # ---------------------------------------------------------- start page
     def _build_start_page(self) -> Gtk.Widget:
-        page = Adw.StatusPage(icon_name="document-edit-symbolic", title="Cyanide",
-                              description="Open a PDF to start annotating.\n"
-                                          "Your notes are saved automatically, next to the file.")
-        page.add_css_class("start-page")
-        btn = Gtk.Button(label="Open PDF…", halign=Gtk.Align.CENTER, action_name="win.open")
-        btn.add_css_class("pill")
-        btn.add_css_class("suggested-action")
-        page.set_child(btn)
-        return page
+        from .start_page import StartPage
+        self.start_page = StartPage(lambda path: self.get_application().open_path(path, self))
+        return self.start_page
 
     # ------------------------------------------------------------ opening
     def choose_file(self) -> None:
@@ -245,7 +243,7 @@ class Window(Adw.ApplicationWindow):
         self.title.set_title(info.title or name)
         self.title.set_tooltip_text(str(project.path))
         self.view.canvas.grab_focus()
-        recent.add(project.path, info.title)
+        recent.add(self._recent_path(project), info.title)
         for note in project.notes:
             self.toast(note)
         r = session.report
@@ -274,7 +272,7 @@ class Window(Adw.ApplicationWindow):
         if isinstance(error, BundleDamaged):
             self._ask_open_plain(path, error)
             return False
-        self.stack.set_visible_child_name("start")
+        self._back_to_start()
         self.title.set_title("Cyanide")
         self.pdf_path = None
         if isinstance(error, ProjectLocked):
@@ -376,6 +374,7 @@ class Window(Adw.ApplicationWindow):
         dlg.choose(self, None, done)
 
     def _back_to_start(self) -> None:
+        self.start_page.refresh()
         self.stack.set_visible_child_name("start")
         self.title.set_title("Cyanide")
         self.pdf_path = None
@@ -416,13 +415,33 @@ class Window(Adw.ApplicationWindow):
 
     def _on_close_request(self, _win: Gtk.Window) -> bool:
         self._closing = True
+        app = self.get_application()
+        if app is not None:
+            st = app.settings
+            st.window_maximized = self.is_maximized()
+            if not st.window_maximized:
+                w, h = self.get_default_size()
+                st.window_width, st.window_height = max(480, w), max(400, h)
+            app.save_settings()
         self.close_document()
         return False  # always allow closing; everything is saved
+
+    @staticmethod
+    def _recent_path(project) -> Path:
+        """The file to list under Recent: the annotated copy once it exists,
+        otherwise the PDF that was opened."""
+        if project.path.exists() or project.source_pdf is None:
+            return project.path
+        return project.source_pdf
 
     def close_document(self) -> None:
         if self.view is not None:
             view, self.view = self.view, None
             view.close()
+            p = view.project
+            if p.source_pdf is not None and p.path != p.source_pdf and p.path.exists():
+                recent.remove(p.source_pdf)  # now listed as its annotated copy
+                recent.add(p.path, view.info.title)
             if view.get_parent() is self.stack:
                 self.stack.remove(view)
             self.sidebar_btn.set_active(False)
