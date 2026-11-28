@@ -61,6 +61,7 @@ class DocumentView(Gtk.Widget):
         self.renderer = RenderService(str(project.render_path),
                                       show_pdf_annots=not self.session.doc.pdf_annots_imported)
         self.canvas = DocumentCanvas()
+        self.canvas.scroll_multiplier = app.settings.scroll_speed
         self.images = ImageCache(self.session.image_path)
         self.layer = AnnotationLayer(self.session, self.images)
         self.canvas.layer = self.layer

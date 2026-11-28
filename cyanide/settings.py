@@ -16,6 +16,7 @@ from .persistence.atomic import atomic_write
 
 STORAGE_MODES = ("bundle", "sidecar")
 APPEARANCES = ("system", "warm")
+STYLES = ("system", "light", "dark")
 _HEX = re.compile(r"^#[0-9a-f]{6}$")
 
 
@@ -28,6 +29,8 @@ def config_dir() -> Path:
 class Settings:
     storage_mode: str = "bundle"      # default for PDFs opened for the first time
     appearance: str = "system"        # follow the GTK theme, or Cyanide's warm palette
+    style: str = "system"             # light / dark / follow the system
+    scroll_speed: float = 1.0         # user multiplier on top of the zoom-aware curve
     custom_colors: list[str] = field(default_factory=list)
     # per-tool options (colour, width, shape…); validated by the tools themselves
     tools: dict = field(default_factory=dict)
@@ -47,6 +50,11 @@ class Settings:
             s.storage_mode = raw["storage_mode"]
         if raw.get("appearance") in APPEARANCES:
             s.appearance = raw["appearance"]
+        if raw.get("style") in STYLES:
+            s.style = raw["style"]
+        sp = raw.get("scroll_speed")
+        if isinstance(sp, (int, float)) and not isinstance(sp, bool) and 0.25 <= sp <= 5:
+            s.scroll_speed = float(sp)
         cc = raw.get("custom_colors")
         if isinstance(cc, list):
             s.custom_colors = [c.lower() for c in cc

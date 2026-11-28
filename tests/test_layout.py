@@ -63,6 +63,8 @@ def test_fit_width():
 
 def test_scroll_speed_follows_zoom():
     from cyanide.ui.layout import scroll_speed
-    assert scroll_speed(2.0) == scroll_speed(1.0) == 1.0
-    assert 1.0 < scroll_speed(0.6) < scroll_speed(0.4) < scroll_speed(0.25)
-    assert scroll_speed(0.25) < 5  # fast, but still controllable
+    assert scroll_speed(1.0) == 2.0
+    assert scroll_speed(2.0) > scroll_speed(1.0)          # zoomed in: faster too
+    assert scroll_speed(0.6) < scroll_speed(0.4) < scroll_speed(0.25)
+    assert scroll_speed(0.25) < 10                         # fast, but controllable
+    assert scroll_speed(1.0, user=1.5) == 3.0

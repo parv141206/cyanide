@@ -40,7 +40,7 @@ DEFAULTS: dict[str, dict] = {
     "underline": {"color": "#ff0000", "style": "underline"},
     "pen": {"color": "#000000", "width": 2.0, "smoothing": 0.5},
     "shapes": {"color": "#ff0000", "width": 2.0, "shape": "rect", "fill": False},
-    "text": {"color": "#000000", "size": 12.0},
+    "text": {"color": "#000000", "size": 12.0, "font": "Sans"},
     "eraser": {},
 }
 
@@ -375,10 +375,11 @@ class TextTool(Tool):
         spec = self.ed.spec(i)
         width = max(80.0, min(240.0, spec.width - pt.x - 12))
         top = pt.y - size * 0.75
-        height = annot_render.measure_text_height("", size, "sans-serif", width)
+        height = annot_render.measure_text_height("", size, self.opts.get("font", "Sans"), width)
         a = TextAnnot(page_id=self.ed.page_id(i),
                       rect=Rect(pt.x - annot_render.TEXT_PAD, top, pt.x + width, top + height),
-                      text="", font_size=size, color=self.opts["color"])
+                      text="", font_size=size, color=self.opts["color"],
+                      font_family=self.opts.get("font", "Sans"))
         self.ed.edit_text(a, is_new=True)
 
 

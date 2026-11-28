@@ -43,6 +43,10 @@ class Window(Adw.ApplicationWindow):
         self.header.pack_start(open_btn)
 
         menu = Gio.Menu()
+        file_section = Gio.Menu()
+        file_section.append("Save Now", "win.save")
+        file_section.append("Save As…", "win.save-as")
+        menu.append_section(None, file_section)
         section = Gio.Menu()
         section.append("New Window", "app.new-window")
         section.append("Preferences", "app.preferences")
@@ -85,6 +89,8 @@ class Window(Adw.ApplicationWindow):
         self._action("zoom-out", lambda *_: self.view and self.view.canvas.zoom_out())
         self._action("zoom-reset", lambda *_: self.view and self.view.canvas.zoom_reset())
         self._action("zoom-fit", lambda *_: self.view and self.view.canvas.set_fit_width())
+        self._action("save", lambda *_: self.save_now())
+        self._action("save-as", lambda *_: self.save_as())
         self._action("undo", lambda *_: self.view and self.view.editor.undo())
         self._action("redo", lambda *_: self.view and self.view.editor.redo())
 
@@ -313,11 +319,12 @@ class Window(Adw.ApplicationWindow):
     def toast(self, text: str) -> None:
         self.toasts.add_toast(Adw.Toast(title=GLib.markup_escape_text(text), timeout=4))
 
-    def flash_saved(self) -> None:
+    def flash_saved(self, text: str = "Saved", ms: int = 1600) -> None:
+        self.save_status.set_label(text)
         self.save_status.add_css_class("visible")
         if self._status_timer:
             GLib.source_remove(self._status_timer)
-        self._status_timer = GLib.timeout_add(1600, self._hide_saved)
+        self._status_timer = GLib.timeout_add(ms, self._hide_saved)
 
     def _hide_saved(self) -> bool:
         self._status_timer = 0
@@ -338,3 +345,88 @@ class Window(Adw.ApplicationWindow):
         if self.view is not None:
             view, self.view = self.view, None
             view.close()
+            if view.get_parent() is self.stack:
+                self.stack.remove(view)
+
+    # ---------------------------------------------------------------- saving
+    def save_now(self) -> None:
+        """Ctrl+S. Everything already saves itself; this forces it right now and
+        says where the file lives."""
+        if self.view is None:
+            return
+        self.view.text_editor.commit()
+        self.view.flush()
+        p = self.view.project
+        where = p.path.name if p.mode == "bundle" else f"{p.path.name}.annot.json"
+        self.flash_saved(f"Saved to {where}", 2600)
+
+    def save_as(self) -> None:
+        """Ctrl+Shift+S: write an annotated, still-editable PDF wherever you like
+        and keep working on that copy."""
+        if self.view is None:
+            return
+        self.view.text_editor.commit()
+        p = self.view.project
+        stem = p.path.name
+        for suffix in (".cyanide.pdf", ".pdf"):
+            if stem.lower().endswith(suffix):
+                stem = stem[:-len(suffix)]
+                break
+        dialog = Gtk.FileDialog(title="Save As", modal=True, initial_name=f"{stem}.cyanide.pdf")
+        dialog.set_initial_folder(Gio.File.new_for_path(str(p.path.parent)))
+        f = Gtk.FileFilter(name="PDF documents")
+        f.add_suffix("pdf")
+        filters = Gio.ListStore.new(Gtk.FileFilter)
+        filters.append(f)
+        dialog.set_filters(filters)
+        dialog.save(self, None, self._on_save_as_chosen)
+
+    def _on_save_as_chosen(self, dialog: Gtk.FileDialog, result: Gio.AsyncResult) -> None:
+        try:
+            gfile = dialog.save_finish(result)
+        except GLib.Error:
+            return
+        if gfile is None or not gfile.get_path() or self.view is None:
+            return
+        target = Path(gfile.get_path())
+        if not target.name.lower().endswith(".pdf"):
+            target = target.with_name(target.name + ".pdf")
+        target = target.resolve()
+        p = self.view.project
+        protected = {p.render_path.resolve()}
+        if p.source_pdf is not None:
+            protected.add(p.source_pdf.resolve())
+        if target in protected:
+            self.toast("Cyanide never overwrites the original PDF — pick another name")
+            return
+        if target == p.path.resolve():
+            self.save_now()
+            return
+        self.view.save_now()
+        job = p.bundle_job()
+        job["out"] = str(target)
+        self.toast(f"Saving {target.name}…")
+
+        def work() -> None:
+            from ..pdf import export_worker
+            proc, conn = export_worker.start()  # a separate process: the UI stays smooth
+            try:
+                conn.send((1, job))
+                reply = conn.recv()
+                conn.send(("quit",))
+            except (EOFError, OSError) as e:
+                reply = ("error", 1, str(e))
+            finally:
+                proc.join(timeout=5)
+            GLib.idle_add(self._save_as_done, target, reply)
+
+        threading.Thread(target=work, daemon=True, name="cyanide-save-as").start()
+
+    def _save_as_done(self, target: Path, reply: tuple) -> bool:
+        if reply[0] != "ok":
+            self.toast(f"Couldn’t save {target.name}: {reply[2][:120]}")
+            return False
+        # continue working on the new copy (its own journal/backups from here on)
+        self.close_document()
+        self.load(target)
+        return False

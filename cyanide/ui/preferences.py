@@ -8,12 +8,13 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gtk  # noqa: E402
 
-from ..settings import APPEARANCES, STORAGE_MODES  # noqa: E402
+from ..settings import APPEARANCES, STORAGE_MODES, STYLES  # noqa: E402
 
 STORAGE_LABELS = {
     "bundle": "Single PDF",
     "sidecar": "Separate Files",
 }
+STYLE_LABELS = {"system": "System", "light": "Light", "dark": "Dark"}
 APPEARANCE_LABELS = {
     "system": "System",
     "warm": "Warm",
@@ -43,19 +44,50 @@ class PreferencesDialog(Adw.PreferencesDialog):
 
         look = Adw.PreferencesGroup(title="Appearance")
         page.add(look)
+        self.style = Adw.ComboRow(
+            title="Style", subtitle="Light, dark, or follow the system setting",
+            model=Gtk.StringList.new([STYLE_LABELS[x] for x in STYLES]))
+        self.style.set_selected(STYLES.index(s.style))
+        self.style.connect("notify::selected", self._on_style)
+        look.add(self.style)
         self.appearance = Adw.ComboRow(
             title="Colours",
-            subtitle="Follow your GTK theme, or use Cyanide’s warm paper-on-a-desk palette",
+            subtitle="Your GTK theme’s colours, or Cyanide’s warm paper-on-a-desk palette",
             model=Gtk.StringList.new([APPEARANCE_LABELS[a] for a in APPEARANCES]))
         self.appearance.set_selected(APPEARANCES.index(s.appearance))
         self.appearance.connect("notify::selected", self._on_appearance)
         look.add(self.appearance)
+
+        nav = Adw.PreferencesGroup(title="Scrolling")
+        page.add(nav)
+        row = Adw.ActionRow(title="Scroll Speed",
+                            subtitle="Scrolling also speeds up automatically when zoomed out")
+        scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0.5, 3.0, 0.1)
+        scale.set_value(s.scroll_speed)
+        scale.set_draw_value(False)
+        scale.set_size_request(180, -1)
+        scale.set_valign(Gtk.Align.CENTER)
+        for mark in (1.0, 2.0):
+            scale.add_mark(mark, Gtk.PositionType.BOTTOM, None)
+        scale.connect("value-changed", self._on_scroll_speed)
+        row.add_suffix(scale)
+        nav.add(row)
 
     def _on_storage(self, row: Adw.ComboRow, _p) -> None:
         mode = STORAGE_MODES[row.get_selected()]
         self.app.settings.storage_mode = mode
         row.set_subtitle(_storage_subtitle(mode))
         self.app.save_settings()
+
+    def _on_style(self, row: Adw.ComboRow, _p) -> None:
+        self.app.settings.style = STYLES[row.get_selected()]
+        self.app.save_settings()
+        self.app.apply_style()
+
+    def _on_scroll_speed(self, scale: Gtk.Scale) -> None:
+        self.app.settings.scroll_speed = round(scale.get_value(), 2)
+        self.app.save_settings()
+        self.app.apply_scroll_speed()
 
     def _on_appearance(self, row: Adw.ComboRow, _p) -> None:
         self.app.settings.appearance = APPEARANCES[row.get_selected()]

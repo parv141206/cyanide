@@ -25,6 +25,8 @@ ACCELS = {
     "win.zoom-out": ["<Control>minus", "<Control>KP_Subtract"],
     "win.zoom-reset": ["<Control>0", "<Control>KP_0"],
     "win.zoom-fit": ["<Control>9"],
+    "win.save": ["<Control>s"],
+    "win.save-as": ["<Control><Shift>s"],
     "win.undo": ["<Control>z"],
     "win.redo": ["<Control><Shift>z", "<Control>y"],
     "window.close": ["<Control>w"],
@@ -47,6 +49,7 @@ class Application(Adw.Application):
     def do_startup(self) -> None:
         Adw.Application.do_startup(self)
         self._load_css()
+        self.apply_style()
         icons = Path(__file__).parent / "icons"
         Gtk.IconTheme.get_for_display(Gdk.Display.get_default()).add_search_path(str(icons))
         for name, cb in (("quit", lambda *_: self.quit_all()),
@@ -155,6 +158,16 @@ class Application(Adw.Application):
         self._warm_dark.load_from_path(str(here / "warm-dark.css"))
         Adw.StyleManager.get_default().connect("notify::dark", lambda *_: self.apply_appearance())
         self.apply_appearance()
+
+    def apply_style(self) -> None:
+        schemes = {"system": Adw.ColorScheme.DEFAULT, "light": Adw.ColorScheme.FORCE_LIGHT,
+                   "dark": Adw.ColorScheme.FORCE_DARK}
+        Adw.StyleManager.get_default().set_color_scheme(schemes[self.settings.style])
+
+    def apply_scroll_speed(self) -> None:
+        for w in self.windows():
+            if w.view is not None:
+                w.view.canvas.scroll_multiplier = self.settings.scroll_speed
 
     def apply_appearance(self) -> None:
         display = Gdk.Display.get_default()

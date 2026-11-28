@@ -93,6 +93,16 @@ def _draw_background(page: pymupdf.Page, p: Page) -> None:
     shape.commit(overlay=False)
 
 
+def _css_family(family: str) -> str:
+    """Map any font to a generic family MuPDF can always render."""
+    f = (family or "").lower()
+    if "mono" in f or "code" in f or "courier" in f:
+        return "monospace"
+    if "serif" in f and "sans" not in f:
+        return "serif"
+    return "sans-serif"
+
+
 def _tag(pdf: pymupdf.Document, annot: pymupdf.Annot, a: Annotation) -> None:
     pdf.xref_set_key(annot.xref, "NM", pymupdf.get_pdf_str(NM_PREFIX + a.id))
 
@@ -143,7 +153,7 @@ def add_annotation(pdf: pymupdf.Document, page: pymupdf.Page, a: Annotation, mod
         _finish(pdf, annot, a)
     elif isinstance(a, TextAnnot):
         body = "<br/>".join(html.escape(line) for line in a.text.split("\n")) or "&#8203;"
-        style = (f"font-family: sans-serif; font-size: {a.font_size:g}pt; "
+        style = (f"font-family: {_css_family(a.font_family)}; font-size: {a.font_size:g}pt; "
                  f"color: {a.color}; line-height: 1.25;")
         annot = page.add_freetext_annot(pymupdf.Rect(*a.rect.to_list()),
                                         f'<p style="{style}">{body}</p>',
