@@ -14,6 +14,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
 
 from .. import APP_ID, __version__  # noqa: E402
+from ..settings import Settings  # noqa: E402
 from .window import Window  # noqa: E402
 
 log = logging.getLogger(__name__)
@@ -37,6 +38,7 @@ class Application(Adw.Application):
             flags |= Gio.ApplicationFlags.NON_UNIQUE
         super().__init__(application_id=APP_ID, flags=flags)
         GLib.set_application_name("Cyanide")
+        self.settings = Settings.load()
 
     # ------------------------------------------------------------ lifecycle
     def do_startup(self) -> None:
@@ -111,31 +113,33 @@ class Application(Adw.Application):
 
     # ---------------------------------------------------------------- style
     def _load_css(self) -> None:
-        provider = Gtk.CssProvider()
-        provider.load_from_path(str(Path(__file__).with_name("style.css")))
-        self._dark_css = Gtk.CssProvider()
-        self._dark_css.load_from_path(str(Path(__file__).with_name("style-dark.css")))
-        # One above user CSS (~/.config/gtk-4.0/gtk.css) so a global theme
-        # can't leave the header/popovers clashing with the self-painted canvas.
-        # Set CYANIDE_FOLLOW_GTK_THEME=1 to let the user theme win instead.
-        priority = (Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
-                    if os.environ.get("CYANIDE_FOLLOW_GTK_THEME")
-                    else Gtk.STYLE_PROVIDER_PRIORITY_USER + 1)
+        here = Path(__file__).parent
         display = Gdk.Display.get_default()
-        Gtk.StyleContext.add_provider_for_display(display, provider, priority)
-        self._css_priority = priority
+        # Structure (spacing, radii, motion) — colours come from the theme.
+        base = Gtk.CssProvider()
+        base.load_from_path(str(here / "style.css"))
+        Gtk.StyleContext.add_provider_for_display(
+            display, base, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        # Optional Warm palette, applied above user CSS so it fully wins.
+        self._warm = Gtk.CssProvider()
+        self._warm.load_from_path(str(here / "warm.css"))
+        self._warm_dark = Gtk.CssProvider()
+        self._warm_dark.load_from_path(str(here / "warm-dark.css"))
+        Adw.StyleManager.get_default().connect("notify::dark", lambda *_: self.apply_appearance())
+        self.apply_appearance()
 
-        # Toggle the dark sheet from libadwaita's state (covers system *and*
-        # forced schemes, which the CSS media query does not).
-        sm = Adw.StyleManager.get_default()
-
-        def sync(*_a: object) -> None:
-            if sm.get_dark():
-                Gtk.StyleContext.add_provider_for_display(display, self._dark_css, priority + 1)
-            else:
-                Gtk.StyleContext.remove_provider_for_display(display, self._dark_css)
-        sm.connect("notify::dark", sync)
-        sync()
+    def apply_appearance(self) -> None:
+        display = Gdk.Display.get_default()
+        warm = self.settings.appearance == "warm"
+        dark = Adw.StyleManager.get_default().get_dark()
+        prio = Gtk.STYLE_PROVIDER_PRIORITY_USER + 1
+        for provider, on in ((self._warm, warm), (self._warm_dark, warm and dark)):
+            Gtk.StyleContext.remove_provider_for_display(display, provider)
+            if on:
+                Gtk.StyleContext.add_provider_for_display(
+                    display, provider, prio + (1 if provider is self._warm_dark else 0))
+        for w in self.windows():
+            w.queue_draw()
 
 
 def run(argv: list[str]) -> int:
