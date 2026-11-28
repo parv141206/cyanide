@@ -47,7 +47,7 @@ def test_new_project_creates_sidecar_and_never_touches_pdf(pdf, home):
     assert pdf.read_bytes() == original and pdf.stat().st_mtime_ns == mtime
     side = pdf.with_name("paper.pdf.annot.json")
     env = json.loads(side.read_text())
-    assert env["schema_version"] == 1
+    assert env["schema_version"] == 2
     assert env["document"]["pdf"]["sha256"]
     assert (pdf.with_name("paper.pdf.annot") / "images").is_dir()
 

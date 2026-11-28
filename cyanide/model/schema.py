@@ -13,7 +13,7 @@ from .annotations import (ANNOTATION_TYPES, Annotation, ImageAnnot, InkAnnot, Ma
 from .document import Document, Page
 from .geometry import Point, Rect
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 
 class SchemaError(ValueError):
@@ -154,6 +154,7 @@ def page_from_dict(d: Any) -> Page:
 def document_to_dict(doc: Document) -> dict[str, Any]:
     return {
         "pdf": {"sha256": doc.pdf_sha256, "filename": doc.pdf_filename},
+        "project_id": doc.project_id,
         "seq": doc.seq,
         "pdf_annots_imported": doc.pdf_annots_imported,
         "pages": [page_to_dict(p) for p in doc.pages],
@@ -168,6 +169,7 @@ def document_from_dict(d: Any) -> Document:
     doc = Document(pdf_sha256=_req(pdf, "sha256", str),
                    pdf_filename=_opt(pdf, "filename", str, ""),
                    seq=_req(d, "seq", int),
+                   project_id=_req(d, "project_id", str),
                    pdf_annots_imported=bool(_opt(d, "pdf_annots_imported", bool, False)))
     seen: set[str] = set()
     for pd in _req(d, "pages", list):
@@ -187,7 +189,19 @@ def document_from_dict(d: Any) -> Document:
 
 # --- migrations ----------------------------------------------------------
 # MIGRATIONS[n] upgrades an envelope from schema n to n+1.
-MIGRATIONS: dict[int, Callable[[dict], dict]] = {}
+def _v1_to_v2(env: dict) -> dict:
+    """v2 adds a stable ``project_id``. Derived deterministically from the
+    v1 content so every copy of the same v1 file gets the same id."""
+    import hashlib
+    import json
+    doc = dict(env["document"])
+    if "project_id" not in doc:
+        blob = json.dumps(doc.get("pdf"), sort_keys=True).encode()
+        doc["project_id"] = hashlib.sha256(b"cyanide-v1:" + blob).hexdigest()[:32]
+    return {**env, "schema_version": 2, "document": doc}
+
+
+MIGRATIONS: dict[int, Callable[[dict], dict]] = {1: _v1_to_v2}
 
 
 def migrate(envelope: dict) -> dict:

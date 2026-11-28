@@ -13,10 +13,10 @@ from cyanide.model.schema import document_to_dict
 
 PALETTE = ["#f3e19a", "#f5c6a5", "#efb8c0", "#cdbfe8", "#b5d3ec", "#c3ddb4", "#b3e0d6", "#e3d3b8"]
 
-# 1x1 transparent PNG
+# 2x2 grey PNG (valid; generated with PyMuPDF)
 TINY_PNG = bytes.fromhex(
-    "89504e470d0a1a0a0000000d4948445200000001000000010806000000"
-    "1f15c4890000000d49444154789c6360000002000001e221bc330000000049454e44ae426082")
+    "89504e470d0a1a0a0000000d4948445200000002000000020802000000fdd49a73000000097048597300000ec4"
+    "00000ec401952b0e1b0000000e49444154789c63d802060c100a003b1e08710ad51aaa0000000049454e44ae426082")
 
 
 def make_pdf(path: Path, pages: int = 3, size=(595, 842)) -> Path:
