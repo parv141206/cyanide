@@ -93,6 +93,55 @@ def _draw_background(page: pymupdf.Page, p: Page) -> None:
     shape.commit(overlay=False)
 
 
+def _embed_font_appearance(pdf: pymupdf.Document, annot: pymupdf.Annot, a: TextAnnot) -> None:
+    """Replace the FreeText's appearance with one drawn in the *actual* font
+    (embedded), so other viewers show e.g. Excalifont instead of Helvetica.
+    The annotation stays a real, editable FreeText; if a viewer regenerates
+    the appearance it simply falls back to its default font."""
+    from .. import fonts
+    ff = fonts.font_file(a.font_family)
+    if ff is None:
+        return
+    w, h = a.rect.width, a.rect.height
+    if w <= 1 or h <= 1:
+        return
+    body = "<br/>".join(html.escape(line) for line in a.text.split("\n")) or "&#8203;"
+    css = (f"@font-face {{font-family: cyfont; src: url({ff.name});}} "
+           f"p {{font-family: cyfont, sans-serif; font-size: {a.font_size:g}pt; "
+           f"color: {a.color}; margin: 0; line-height: 1.25;}}")
+    try:
+        tmp = pymupdf.open()
+        tp = tmp.new_page(width=w, height=h)
+        pad = 2.0
+        tp.insert_htmlbox(pymupdf.Rect(pad, pad, w - pad, h + 4 * a.font_size), f"<p>{body}</p>",
+                          css=css, archive=pymupdf.Archive(str(ff.parent)))
+        src = pymupdf.open("pdf", tmp.tobytes())
+        tmp.close()
+        pdf.insert_pdf(src)
+        src.close()
+        last = pdf.page_count - 1
+        scratch = pdf[last]
+        contents = scratch.read_contents()
+        kind, res = pdf.xref_get_key(scratch.xref, "Resources")
+        kind_ap, ap = pdf.xref_get_key(annot.xref, "AP/N")
+        if kind_ap != "xref" or kind not in ("xref", "dict"):
+            pdf.delete_page(last)
+            return
+        nx = int(ap.split()[0])
+        pdf.update_stream(nx, contents)
+        pdf.xref_set_key(nx, "Resources", res)
+        pdf.xref_set_key(nx, "BBox", f"[0 0 {w:g} {h:g}]")
+        pdf.xref_set_key(nx, "Matrix", "[1 0 0 1 0 0]")
+        pdf.delete_page(last)
+    except Exception:  # noqa: BLE001 — keep the standard appearance on any failure
+        if pdf.page_count and "scratch" in locals():
+            try:
+                if pdf[pdf.page_count - 1].xref == scratch.xref:
+                    pdf.delete_page(pdf.page_count - 1)
+            except Exception:  # noqa: BLE001
+                pass
+
+
 def _css_family(family: str) -> str:
     """Map any font to a generic family MuPDF can always render."""
     f = (family or "").lower()
@@ -161,6 +210,8 @@ def add_annotation(pdf: pymupdf.Document, page: pymupdf.Page, a: Annotation, mod
                                         opacity=a.opacity, rotate=rot)
         annot.set_info(title=AUTHOR, content=a.text)
         annot.update()
+        if rot == 0:
+            _embed_font_appearance(pdf, annot, a)
         _tag(pdf, annot, a)
     elif isinstance(a, ImageAnnot):
         data = image_path(a.image_ref).read_bytes()
