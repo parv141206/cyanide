@@ -61,8 +61,10 @@ class DocumentView(Gtk.Widget):
             self.bundle_writer = BundleWriter(
                 project, lambda ok, msg: self.emit("bundle-written", ok, msg))
 
-        self.renderer = RenderService(str(project.render_path),
-                                      show_pdf_annots=not self.session.doc.pdf_annots_imported)
+        from ..pdf.import_annots import IMPORTED_TYPES
+        self.hide_types = (frozenset(IMPORTED_TYPES) if self.session.doc.pdf_annots_imported
+                           else frozenset())
+        self.renderer = RenderService(str(project.render_path), hide_types=self.hide_types)
         self.canvas = DocumentCanvas()
         self.canvas.scroll_multiplier = app.settings.scroll_speed
         self.images = ImageCache(self.session.image_path)
