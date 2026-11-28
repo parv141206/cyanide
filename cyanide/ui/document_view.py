@@ -21,6 +21,7 @@ from ..model.commands import Command  # noqa: E402
 from ..persistence import SaveError  # noqa: E402
 from ..project import BUNDLE, Project  # noqa: E402
 from .bundle_writer import BundleWriter  # noqa: E402
+from .annot_layer import AnnotationLayer, ImageCache  # noqa: E402
 from .canvas import CanvasPage, DocumentCanvas  # noqa: E402
 from .layout import PageSpec  # noqa: E402
 from .render_service import RenderService  # noqa: E402
@@ -41,8 +42,9 @@ class DocumentView(Gtk.Widget):
         "page-changed": (GObject.SignalFlags.RUN_FIRST, None, (int, int)),
     }
 
-    def __init__(self, project: Project) -> None:
+    def __init__(self, project: Project, app) -> None:
         super().__init__()
+        self.app = app
         self.set_layout_manager(Gtk.BinLayout())
         self.project = project
         self.session = project.session
@@ -59,6 +61,9 @@ class DocumentView(Gtk.Widget):
         self.renderer = RenderService(str(project.render_path),
                                       show_pdf_annots=not self.session.doc.pdf_annots_imported)
         self.canvas = DocumentCanvas()
+        self.images = ImageCache(self.session.image_path)
+        self.layer = AnnotationLayer(self.session, self.images)
+        self.canvas.layer = self.layer
         self.scroller = Gtk.ScrolledWindow(child=self.canvas)
         self.scroller.add_css_class("document-scroller")
 
@@ -74,6 +79,15 @@ class DocumentView(Gtk.Widget):
         menu = Gtk.Builder.new_from_string(_ZOOM_MENU, -1).get_object("menu")
         self.zoom_button.set_menu_model(menu)
         self.overlay.add_overlay(self.zoom_button)
+
+        from .editor import Editor
+        from .text_edit import TextEditor
+        from .toolbar import Toolbar
+        self.editor = Editor(self, app.settings, app.save_settings)
+        self.text_editor = TextEditor(self)
+        self.toolbar = Toolbar(self.editor, app)
+        self.overlay.add_overlay(self.toolbar)
+        self.set_focusable(True)
 
         self.canvas.connect("zoom-changed", self._on_zoom_changed)
         self.canvas.connect("current-page-changed",
@@ -93,12 +107,13 @@ class DocumentView(Gtk.Widget):
             if p.source_index is not None and p.source_index < self.info.page_count:
                 w, h = self.info.page_sizes[p.source_index]
                 pages.append(CanvasPage(PageSpec(w, h, self.info.rotations[p.source_index]),
-                                        p.source_index))
+                                        p.source_index, page_id=p.id))
             elif p.source_index is not None:
                 # PDF lost pages since annotating: show an empty placeholder sheet
-                pages.append(CanvasPage(PageSpec(595, 842), None))
+                pages.append(CanvasPage(PageSpec(595, 842), None, page_id=p.id))
             else:
-                pages.append(CanvasPage(PageSpec(p.width, p.height), None, p.background))
+                pages.append(CanvasPage(PageSpec(p.width, p.height), None, p.background,
+                                        page_id=p.id))
         self.canvas.set_pages(pages, self.renderer)
 
     def _on_zoom_changed(self, _canvas: DocumentCanvas, zoom: float) -> None:
@@ -163,6 +178,11 @@ class DocumentView(Gtk.Widget):
         if self._save_timer:
             GLib.source_remove(self._save_timer)
             self._save_timer = 0
+        try:
+            self.text_editor.commit()
+            self.editor.close()
+        except Exception as e:  # noqa: BLE001
+            log.error("closing editor failed: %s", e)
         try:
             if self.bundle_writer is not None:
                 self.bundle_writer.finish()

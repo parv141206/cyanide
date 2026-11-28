@@ -25,6 +25,8 @@ ACCELS = {
     "win.zoom-out": ["<Control>minus", "<Control>KP_Subtract"],
     "win.zoom-reset": ["<Control>0", "<Control>KP_0"],
     "win.zoom-fit": ["<Control>9"],
+    "win.undo": ["<Control>z"],
+    "win.redo": ["<Control><Shift>z", "<Control>y"],
     "window.close": ["<Control>w"],
     "app.quit": ["<Control>q"],
     "app.new-window": ["<Control>n"],
@@ -45,6 +47,8 @@ class Application(Adw.Application):
     def do_startup(self) -> None:
         Adw.Application.do_startup(self)
         self._load_css()
+        icons = Path(__file__).parent / "icons"
+        Gtk.IconTheme.get_for_display(Gdk.Display.get_default()).add_search_path(str(icons))
         for name, cb in (("quit", lambda *_: self.quit_all()),
                          ("new-window", lambda *_: self.new_window().present()),
                          ("preferences", lambda *_: self.show_preferences()),

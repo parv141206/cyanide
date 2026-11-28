@@ -26,7 +26,25 @@ sudo pacman -S --needed python-gobject gtk4 libadwaita python-pymupdf python-pyt
 python -m cyanide [file.pdf]
 ```
 
-Shortcuts so far: Ctrl+O open · Ctrl+scroll / pinch zoom · Ctrl+= / Ctrl+- zoom ·
+### Annotating
+
+The floating bar at the bottom holds the tools. Click a tool to use it;
+click it again (or right-click) for its options. The colour dot opens the
+palette (Xournal++ colours plus your own — ＋ to add, right-click to remove).
+
+| Key | Tool | Notes |
+|---|---|---|
+| V | Select | click, Shift-click, or drag a box; drag to move (onto another page too), handles to resize (Shift keeps aspect), Del to delete, arrows nudge, Enter edits text, double-click edits text |
+| H | Highlight | snaps to text; where there's no text (or "Snap to text" is off) it's a freehand highlighter |
+| U | Underline / Strikeout | snaps to text; pick the style in its options |
+| P | Pen | smoothed freehand; Shift draws a straight line; width + smoothing in options |
+| S | Shapes | line, arrow, rectangle, ellipse; Shift = 45° lines / squares / circles; optional fill |
+| T | Text | click to add, click an existing box to edit; Esc or Ctrl+Enter finishes |
+| E | Eraser | removes whatever you touch |
+
+Ctrl+Z / Ctrl+Shift+Z (or Ctrl+Y) undo and redo everything. Middle-drag pans.
+
+Other shortcuts: Ctrl+O open · Ctrl+scroll / pinch zoom · Ctrl+= / Ctrl+- zoom ·
 Ctrl+0 actual size · Ctrl+9 fit width · PgUp/PgDn/Space/Home/End scroll ·
 Ctrl+N new window · Ctrl+W close · Ctrl+Q quit. You can also drop a PDF on the window.
 
