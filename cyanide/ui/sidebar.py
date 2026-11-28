@@ -30,6 +30,12 @@ def _vscroll(child: Gtk.Widget) -> Gtk.ScrolledWindow:
                               hscrollbar_policy=Gtk.PolicyType.EXTERNAL)
 
 
+class OutlineItem(GObject.Object):
+    def __init__(self, node) -> None:
+        super().__init__()
+        self.node = node
+
+
 class PageItem(GObject.Object):
     def __init__(self, index: int) -> None:
         super().__init__()
@@ -133,8 +139,15 @@ class ThumbCell(Gtk.Box):
         rc.connect("pressed", self._on_menu)
         self.add_controller(rc)
 
+    def set_current(self, current: bool) -> None:
+        if current:
+            self.add_css_class("current")
+        else:
+            self.remove_css_class("current")
+
     def bind(self, index: int) -> None:
         self.paint.index = index
+        self.set_current(index == self.sidebar.view.canvas.current_page)
         pages = self.sidebar.view.canvas.pages
         inserted = 0 <= index < len(pages) and pages[index].source_index is None
         self.label.set_label(f"{index + 1}" + ("  ·  added" if inserted else ""))
@@ -243,6 +256,9 @@ class Sidebar(Gtk.Box):
             self.view.canvas.scroll_to_page(i)
 
     def _on_current_page(self, _canvas, i: int) -> None:
+        self._sync_outline(i)
+        for c in self._cells:
+            c.set_current(c.paint.index == i)
         if self.selection.get_selected() == i:
             return
         self._syncing = True
@@ -280,40 +296,111 @@ class Sidebar(Gtk.Box):
 
     # ---------------------------------------------------------- outline tab
     def _build_outline(self) -> Gtk.Widget:
+        from ..pdf.outline import build_tree, flatten
         try:
             toc = self.view.editor.text.document().get_toc(simple=True)
         except Exception:  # noqa: BLE001 — a broken outline shouldn't break the app
             log.exception("reading the outline failed")
             toc = []
-        if not toc:
+        roots = build_tree(toc)
+        self._outline_flat = flatten(roots)
+        if not roots:
             page = Adw.StatusPage(icon_name="view-list-bullet-symbolic", title="No Outline",
                                   description="This PDF has no table of contents.")
             page.add_css_class("compact")
             return page
-        box = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
-        box.add_css_class("navigation-sidebar")
-        # Some generators emit absurd nesting levels (seen: 86). Indent by the
-        # *relative* depth and cap it, so long outlines stay readable.
-        base = min(level for level, _t, _p in toc)
-        for level, title, pageno in toc:
-            depth = min(max(level - base, 0), MAX_OUTLINE_INDENT)
-            row = Gtk.ListBoxRow()
-            hb = Gtk.Box(spacing=8, margin_start=6 + 12 * depth, margin_end=6)
-            lbl = Gtk.Label(label=title.strip() or "Untitled", xalign=0, hexpand=True,
-                            ellipsize=3, tooltip_text=title.strip())
-            lbl.set_max_width_chars(1)  # never let a long title widen the sidebar
-            if level == base:
-                lbl.add_css_class("heading")
-            num = Gtk.Label(label=str(pageno) if pageno > 0 else "")
-            num.add_css_class("dim-label")
-            num.add_css_class("caption")
-            hb.append(lbl)
-            hb.append(num)
-            row.set_child(hb)
-            row.pageno = pageno
-            box.append(row)
-        box.connect("row-activated", lambda _b, row: self._goto_source_page(row.pageno - 1))
-        return _vscroll(box)
+        root_store = Gio.ListStore.new(OutlineItem)
+        for n in roots:
+            root_store.append(OutlineItem(n))
+        small = len(self._outline_flat) <= 40
+
+        def children(item: "OutlineItem"):
+            if not item.node.children:
+                return None
+            st = Gio.ListStore.new(OutlineItem)
+            for c in item.node.children:
+                st.append(OutlineItem(c))
+            return st
+        self.outline_model = Gtk.TreeListModel.new(root_store, False, small, children)
+        self.outline_sel = Gtk.SingleSelection(model=self.outline_model, autoselect=False,
+                                               can_unselect=True)
+        factory = Gtk.SignalListItemFactory()
+        factory.connect("setup", self._outline_setup)
+        factory.connect("bind", self._outline_bind)
+        lv = Gtk.ListView(model=self.outline_sel, factory=factory, single_click_activate=True)
+        lv.add_css_class("navigation-sidebar")
+        lv.add_css_class("outline-list")
+        lv.connect("activate", self._outline_activate)
+        self.outline_view = lv
+        return _vscroll(lv)
+
+    def _outline_setup(self, _f, item: Gtk.ListItem) -> None:
+        exp = Gtk.TreeExpander(indent_for_icon=True, indent_for_depth=True)
+        box = Gtk.Box(spacing=8)
+        title = Gtk.Label(xalign=0, hexpand=True, ellipsize=3, max_width_chars=1)
+        num = Gtk.Label()
+        num.add_css_class("dim-label")
+        num.add_css_class("caption")
+        num.add_css_class("numeric")
+        box.append(title)
+        box.append(num)
+        exp.set_child(box)
+        item.set_child(exp)
+
+    def _outline_bind(self, _f, item: Gtk.ListItem) -> None:
+        row = item.get_item()
+        exp = item.get_child()
+        exp.set_list_row(row)
+        node = row.get_item().node
+        box = exp.get_child()
+        title, num = box.get_first_child(), box.get_last_child()
+        title.set_label(node.title)
+        title.set_tooltip_text(node.title)
+        if row.get_depth() == 0:
+            title.add_css_class("heading")
+        else:
+            title.remove_css_class("heading")
+        num.set_label(str(node.page) if node.page > 0 else "")
+
+    def _outline_activate(self, _lv, pos: int) -> None:
+        row = self.outline_model.get_row(pos)
+        if row is not None:
+            node = row.get_item().node
+            if node.page > 0:
+                self._goto_source_page(node.page - 1)
+
+    def _sync_outline(self, canvas_index: int) -> None:
+        """Select the outline entry for the section being read."""
+        if not getattr(self, "_outline_flat", None) or not hasattr(self, "outline_model"):
+            return
+        pages = self.view.canvas.pages
+        src = None
+        for k in range(canvas_index, -1, -1):  # nearest original page at or above
+            if pages[k].source_index is not None:
+                src = pages[k].source_index
+                break
+        if src is None:
+            return
+        best = -1
+        for _ in range(4):  # descend: expand the section we're in, then look again
+            best = -1
+            for pos in range(self.outline_model.get_n_items()):  # visible rows only
+                node = self.outline_model.get_row(pos).get_item().node
+                if 0 < node.page <= src + 1:
+                    best = pos
+            if best < 0:
+                return
+            row = self.outline_model.get_row(best)
+            kids = row.get_item().node.children
+            if row.is_expandable() and not row.get_expanded() and any(
+                    0 < c.page <= src + 1 for c in kids):
+                row.set_expanded(True)
+                continue
+            break
+        if best >= 0 and self.outline_sel.get_selected() != best:
+            self.outline_sel.set_selected(best)
+            if self.stack.get_visible_child_name() == "outline" and self.get_mapped():
+                self.outline_view.scroll_to(best, Gtk.ListScrollFlags.NONE, None)
 
     def _goto_source_page(self, src: int) -> None:
         for i, p in enumerate(self.view.canvas.pages):
@@ -385,7 +472,7 @@ class Sidebar(Gtk.Box):
         query = query.strip()
         self.view.canvas.queue_draw()
         if len(query) < 2:
-            self.status.set_label("")
+            self.status.set_label("Type at least two letters" if query else "")
             return
         self.status.set_label("Searching…")
         pages = list(enumerate(self.view.canvas.pages))

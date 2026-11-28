@@ -97,3 +97,25 @@ def test_no_text_no_selection(tmp_path):
     assert idx.words(0) == []
     assert select_words([], Point(0, 0), Point(5, 5)) is None
     assert not idx.has_text_at(0, Point(10, 10))
+
+
+def test_outline_tree_handles_messy_levels():
+    from cyanide.pdf.outline import build_tree, flatten
+    toc = [[1, "Ch 1", 1], [3, "deep jump", 2], [9, "absurd", 3], [2, "back up", 4],
+           [1, "Ch 2", 5], [1, "  spaced\ttitle ", 6], ["bad"]]
+    roots = build_tree(toc)
+    assert [r.title for r in roots] == ["Ch 1", "Ch 2", "spaced title"]
+    assert [c.title for c in roots[0].children] == ["deep jump", "back up"]
+    assert roots[0].children[0].children[0].title == "absurd"
+    assert len(flatten(roots)) == 6
+
+
+def test_runaway_outline_is_repaired():
+    from cyanide.pdf.outline import build_tree
+    toc = [[1, "Chapter 1 Intro", 1], [2, "Data", 2], [3, "More", 3], [18, "Chapter 2 Links", 9],
+           [19, "Framing", 10], [40, "Chapter 3 Transport", 20], [41, "TCP", 21], [61, "Appendix A", 30]]
+    roots = build_tree(toc)
+    assert [r.title for r in roots] == ["Chapter 1 Intro", "Chapter 2 Links",
+                                        "Chapter 3 Transport", "Appendix A"]
+    assert [c.title for c in roots[0].children] == ["Data", "More"]
+    assert [c.title for c in roots[2].children] == ["TCP"]
