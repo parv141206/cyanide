@@ -10,6 +10,7 @@ from __future__ import annotations
 import itertools
 import logging
 import threading
+from multiprocessing import shared_memory
 from collections import OrderedDict
 from dataclasses import dataclass
 
@@ -71,11 +72,33 @@ class RenderService(GObject.Object):
         t.start()
 
     def _reader(self, w: _Worker) -> None:
+        """Off the UI thread: receive a result and build the texture here, so
+        the main loop only has to store it."""
         try:
             while True:
                 msg = w.conn.recv()
-                data = w.conn.recv_bytes() if msg[0] == "ok" else None
-                GLib.idle_add(self._on_result, w, msg, data)
+                tex = None
+                if msg[0] == "ok":
+                    _, req, width, height, stride, name, nbytes = msg
+                    try:
+                        shm = shared_memory.SharedMemory(name=name, track=False)
+                    except FileNotFoundError:
+                        msg = ("error", req, "render result vanished")
+                    else:
+                        try:
+                            # bytes(): one C memcpy. (Handing PyGObject a memoryview
+                            # makes it convert element by element under the GIL.)
+                            data = GLib.Bytes.new(bytes(shm.buf[:nbytes]))
+                        finally:
+                            shm.close()
+                            try:
+                                shm.unlink()
+                            except FileNotFoundError:
+                                pass
+                        tex = Gdk.MemoryTexture.new(width, height, Gdk.MemoryFormat.R8G8B8,
+                                                    data, stride)
+                        msg = ("ok", req, nbytes)
+                GLib.idle_add(self._on_result, w, msg, tex)
         except (EOFError, OSError):
             GLib.idle_add(self._on_worker_died, w)
 
@@ -94,7 +117,7 @@ class RenderService(GObject.Object):
         self._dispatch()
         return False
 
-    def _on_result(self, w: _Worker, msg: tuple, data: bytes | None) -> bool:
+    def _on_result(self, w: _Worker, msg: tuple, tex) -> bool:
         if self._closed:
             return False
         busy = w.busy
@@ -103,11 +126,8 @@ class RenderService(GObject.Object):
             self._dispatch()
             return False
         _, index, scale = busy
-        if msg[0] == "ok":
-            _, _, width, height, stride = msg
-            tex = Gdk.MemoryTexture.new(width, height, Gdk.MemoryFormat.R8G8B8,
-                                        GLib.Bytes.new(data), stride)
-            self._store(index, scale, tex, len(data))
+        if msg[0] == "ok" and tex is not None:
+            self._store(index, scale, tex, msg[2])
             self._failures.pop(index, None)
             self.emit("page-rendered", index)
         else:

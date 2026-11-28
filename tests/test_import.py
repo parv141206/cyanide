@@ -103,7 +103,11 @@ def test_renderer_hides_imported_originals(src):
         def render(hide):
             conn.send(("render", 1, 0, 1.0, hide))
             msg = conn.recv()
-            data = conn.recv_bytes()
+            from multiprocessing import shared_memory
+            shm = shared_memory.SharedMemory(name=msg[5], track=False)
+            data = bytes(shm.buf[:msg[6]])
+            shm.close()
+            shm.unlink()
             w, stride = msg[2], msg[4]
             return lambda x, y: tuple(data[y * stride + x * 3: y * stride + x * 3 + 3])
         shown = render(())
@@ -156,3 +160,18 @@ def test_export_jobs_annotated_and_flattened(src, home, tmp_path):
     assert "FreeText" not in remaining and "Highlight" not in remaining
     assert "added in cyanide" in " ".join(f[0].get_text().replace("\xa0", " ").split())
     p.close()
+
+
+def test_render_results_leave_no_shared_memory_behind(src):
+    import os
+    proc, conn = render_worker.start(str(src))
+    try:
+        conn.send(("render", 1, 0, 0.5, ()))
+        msg = conn.recv()
+        assert msg[0] == "ok" and os.path.exists(f"/dev/shm/{msg[5]}")
+    finally:
+        conn.send(("quit",))
+        proc.join(2)
+    # the worker is gone; the unread segment is now stale and gets swept
+    assert render_worker.sweep_stale_segments() >= 1
+    assert not os.path.exists(f"/dev/shm/{msg[5]}")

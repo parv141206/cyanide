@@ -25,7 +25,7 @@ from ..model.geometry import Point, Rect  # noqa: E402
 from ..model.hittest import in_band, topmost  # noqa: E402
 from ..model.ink import Stabilizer, simplify  # noqa: E402
 from ..pdf.textsnap import Selection, select_words, word_index_at  # noqa: E402
-from . import annot_render  # noqa: E402
+from . import annot_render, gpu_draw  # noqa: E402
 
 if TYPE_CHECKING:
     from .editor import Editor
@@ -180,13 +180,17 @@ class PenTool(Tool):
         self.ed.redraw()
 
     def paint(self, snapshot: Gtk.Snapshot) -> None:
+        """Live stroke as a GPU path (no raster surface, cheap at any zoom)."""
         s = self.stroke
         if s is None:
             return
         pts = s.points()
-        if pts:
-            self.ed.paint_on_page(snapshot, s.page,
-                                  lambda cr, spec: annot_render.draw(cr, self._make(pts), spec))
+        if not pts:
+            return
+        canvas_pts = [self.ed.to_canvas(s.page, p) for p in pts]
+        alpha = float(self.opts.get("opacity", 0.5)) if self.highlighter else 1.0
+        gpu_draw.stroke(snapshot, gpu_draw.smooth_polyline(canvas_pts),
+                        self._width() * self.ed.scale, gpu_draw.rgba(self.opts["color"], alpha))
 
 
 # ---------------------------------------------------------- text markup
@@ -276,10 +280,17 @@ class MarkupTool(Tool):
     def paint(self, snapshot: Gtk.Snapshot) -> None:
         if self.mode == "text" and self.sel is not None:
             opacity = float(self.opts.get("opacity", 0.5)) if self.style == "highlight" else 1.0
-            a = MarkupAnnot(page_id="preview", style=self.style, rects=self.sel.rects,
-                            color=self.opts["color"], opacity=opacity)
-            self.ed.paint_on_page(snapshot, self.page,
-                                  lambda cr, spec: annot_render.draw(cr, a, spec))
+            color = gpu_draw.rgba(self.opts["color"], opacity)
+            L = self.ed.canvas.layout
+            for r in self.sel.rects:
+                c = L.rect_from_page(self.page, r)
+                if self.style == "highlight":
+                    snapshot.append_color(color, gpu_draw.rect(c.x0, c.y0, c.width, c.height))
+                else:
+                    t = max(1.0, c.height / 14)
+                    y = c.y1 - c.height * 0.1 if self.style == "underline" else \
+                        (c.y0 + c.y1) / 2 + c.height * 0.05
+                    snapshot.append_color(color, gpu_draw.rect(c.x0, y - t / 2, c.width, t))
         elif self.mode == "free":
             self.free.paint(snapshot)
 
@@ -415,10 +426,14 @@ class ShapeTool(Tool):
         self.ed.redraw()
 
     def paint(self, snapshot: Gtk.Snapshot) -> None:
-        if self.start is not None and self.end is not None and self.start != self.end:
-            a = self._make()
-            self.ed.paint_on_page(snapshot, self.page,
-                                  lambda cr, spec: annot_render.draw(cr, a, spec))
+        if self.start is None or self.end is None or self.start == self.end:
+            return
+        o = self.opts
+        color = gpu_draw.rgba(o["color"])
+        fill = gpu_draw.rgba(o["color"], 0.22) if o.get("fill") else None
+        gpu_draw.shape(snapshot, o["shape"], self.ed.to_canvas(self.page, self.start),
+                       self.ed.to_canvas(self.page, self.end), float(o["width"]) * self.ed.scale,
+                       color, fill)
 
 
 # ------------------------------------------------------------------- text
@@ -749,15 +764,19 @@ class SelectTool(Tool):
     # -- drawing
     def paint(self, snapshot: Gtk.Snapshot) -> None:
         ed = self.ed
-        t = ed.canvas.theme
         L = ed.canvas.layout
-        for a in self.preview:
-            i = ed.page_index_of(a.page_id)
-            if i is not None:
-                ed.paint_on_page(snapshot, i, lambda cr, spec, a=a: annot_render.draw(cr, a, spec))
-        boxes = self.preview or self._selected()
         hover = ed.hover if ed.hover not in ed.selection else None
         h_annot = ed.doc.get(hover) if hover and hover in ed.doc else None
+        boxes = self.preview or self._selected()
+        if not (self.preview or boxes or h_annot or self.mode == "band"):
+            return  # nothing to draw: add nothing to the frame
+        accent = ed.canvas.theme.accent
+        for a in self.preview:  # moved/resized copies, raster limited to their bounds
+            i = ed.page_index_of(a.page_id)
+            if i is not None:
+                ed.paint_on_page(snapshot, i,
+                                 lambda cr, spec, a=a: annot_render.draw(cr, a, spec),
+                                 bounds=a.bbox().inflated(4))
 
         def bbox_canvas(a: Annotation) -> Rect | None:
             i = ed.page_index_of(a.page_id)
@@ -765,41 +784,25 @@ class SelectTool(Tool):
                 return None
             return L.rect_from_page(i, a.bbox()).inflated(4)
 
-        area = ed.visible_area()
-        cr = snapshot.append_cairo(area)
         if h_annot is not None and self.mode is None:
             r = bbox_canvas(h_annot)
             if r is not None:
-                _rrect(cr, r, 6)
-                cr.set_source_rgba(t.accent.red, t.accent.green, t.accent.blue, 0.10)
-                cr.fill_preserve()
-                cr.set_source_rgba(t.accent.red, t.accent.green, t.accent.blue, 0.45)
-                cr.set_line_width(1)
-                cr.stroke()
+                gpu_draw.outline_box(snapshot, r.x0, r.y0, r.width, r.height, 6,
+                                     gpu_draw.with_alpha(accent, 0.45), 1,
+                                     gpu_draw.with_alpha(accent, 0.10))
         for a in boxes:
             r = bbox_canvas(a)
-            if r is None:
-                continue
-            _rrect(cr, r, 6)
-            cr.set_source_rgba(t.accent.red, t.accent.green, t.accent.blue, 0.9)
-            cr.set_line_width(1.5)
-            cr.stroke()
+            if r is not None:
+                gpu_draw.outline_box(snapshot, r.x0, r.y0, r.width, r.height, 6,
+                                     gpu_draw.with_alpha(accent, 0.9), 1.5)
         if self.mode is None:
             for hx, hy in self._handles():
-                cr.arc(hx, hy, HANDLE_R, 0, 2 * math.pi)
-                cr.set_source_rgb(1, 1, 1)
-                cr.fill_preserve()
-                cr.set_source_rgba(t.accent.red, t.accent.green, t.accent.blue, 1)
-                cr.set_line_width(1.5)
-                cr.stroke()
+                gpu_draw.handle(snapshot, hx, hy, HANDLE_R, accent)
         if self.mode == "band":
             r = Rect.from_points(Point(*self.band_start), Point(*self.band_end))
-            _rrect(cr, r, 4)
-            cr.set_source_rgba(t.accent.red, t.accent.green, t.accent.blue, 0.12)
-            cr.fill_preserve()
-            cr.set_source_rgba(t.accent.red, t.accent.green, t.accent.blue, 0.8)
-            cr.set_line_width(1)
-            cr.stroke()
+            gpu_draw.outline_box(snapshot, r.x0, r.y0, max(r.width, 1), max(r.height, 1), 4,
+                                 gpu_draw.with_alpha(accent, 0.8), 1,
+                                 gpu_draw.with_alpha(accent, 0.12))
 
 
 def _rrect(cr: cairo.Context, r: Rect, rad: float) -> None:
