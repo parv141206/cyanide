@@ -6,6 +6,11 @@ Highlight and underline text, draw with a smoothed pen, add shapes, text
 boxes and images, insert blank pages, search, and export — while your
 original PDF is never touched and every change is saved the moment you make it.
 
+<p align="center">
+  <img src="docs/screenshots/light.png" alt="Cyanide in light mode: highlights, handwritten notes and a freehand arrow on lecture notes" width="49%">
+  <img src="docs/screenshots/dark.png" alt="Cyanide in dark mode" width="49%">
+</p>
+
 ## Install (Arch Linux)
 
 ```sh
