@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.cyanide.Cyanide</id>
+  <name>Cyanide</name>
+  <summary>Calm, reliable PDF annotation</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <description>
+    <p>Highlight, underline, draw, add shapes, text and images on PDFs. Your
+    original PDF is never modified; notes are saved automatically with
+    backups and a crash journal, as one annotated PDF or as separate files.</p>
+  </description>
+  <developer id="io.github.cyanide"><name>Cyanide</name></developer>
+  <launchable type="desktop-id">io.github.cyanide.Cyanide.desktop</launchable>
+  <content_rating type="oars-1.1"/>
+</component>
