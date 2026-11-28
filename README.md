@@ -64,6 +64,15 @@ arrows, rectangles, ellipses, free text) are imported the first time you open
 it and become editable; nothing is duplicated on export. Links, form fields,
 stamps and sticky notes stay as they are.
 
+### Xournal++ files
+
+Open a `.xopp` (or drop it on the window) to import it: pen strokes become
+ink, highlighter strokes become highlighter ink, text becomes text boxes,
+images become image notes, and blank (plain/lined/graph) pages become
+inserted pages. The background PDF is found where the `.xopp` says, or next
+to it; if it has moved, Cyanide asks you to locate it. The result is saved as
+`name.cyanide.pdf` next to the `.xopp`; the `.xopp` and its PDF are only read.
+
 ### Pages, outline and find
 
 F9 (or the sidebar button) shows **Pages** (thumbnails; right-click to insert

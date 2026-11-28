@@ -13,7 +13,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk  # noqa: E402
 
 from ..persistence import ProjectLocked, SidecarDamaged  # noqa: E402
-from ..project import SIDECAR, BundleDamaged, Project  # noqa: E402
+from ..project import SIDECAR, BundleDamaged, Project, XoppMissingPdf  # noqa: E402
 from ..persistence import backups as backups_mod  # noqa: E402
 from . import recent  # noqa: E402
 from .document_view import DocumentView  # noqa: E402
@@ -153,10 +153,12 @@ class Window(Adw.ApplicationWindow):
 
     # ------------------------------------------------------------ opening
     def choose_file(self) -> None:
-        dialog = Gtk.FileDialog(title="Open PDF", modal=True)
-        f = Gtk.FileFilter(name="PDF documents")
+        dialog = Gtk.FileDialog(title="Open", modal=True)
+        f = Gtk.FileFilter(name="PDF and Xournal++ documents")
         f.add_mime_type("application/pdf")
         f.add_suffix("pdf")
+        f.add_mime_type("application/x-xopp")
+        f.add_suffix("xopp")
         filters = Gio.ListStore.new(Gtk.FileFilter)
         filters.append(f)
         dialog.set_filters(filters)
@@ -175,8 +177,8 @@ class Window(Adw.ApplicationWindow):
 
     def _on_drop(self, _target: Gtk.DropTarget, value: Gio.File, _x: float, _y: float) -> bool:
         path = value.get_path()
-        if not path or not path.lower().endswith(".pdf"):
-            self.toast("Only PDF files can be opened")
+        if not path or not path.lower().endswith((".pdf", ".xopp")):
+            self.toast("Cyanide opens PDF and Xournal++ (.xopp) files")
             return False
         self.get_application().open_path(Path(path), self)
         return True
@@ -186,7 +188,8 @@ class Window(Adw.ApplicationWindow):
         return self.view is None and not self._opening
 
     def load(self, path: Path, *, recover_from: Path | None = None,
-             start_fresh: bool = False, force_sidecar: bool = False) -> None:
+             start_fresh: bool = False, force_sidecar: bool = False,
+             xopp_pdf: Path | None = None) -> None:
         """Open ``path`` in this (empty) window. Heavy work runs off the main thread."""
         self._opening = True
         self.pdf_path = path
@@ -199,7 +202,7 @@ class Window(Adw.ApplicationWindow):
             try:
                 project = Project.open(path, default_mode=default_mode,
                                        recover_from=recover_from, start_fresh=start_fresh,
-                                       plain=force_sidecar)
+                                       plain=force_sidecar, xopp_pdf=xopp_pdf)
                 GLib.idle_add(self._loaded, path, project)
             except Exception as e:  # noqa: BLE001 — every failure is reported to the user
                 GLib.idle_add(self._load_failed, path, e)
@@ -265,6 +268,9 @@ class Window(Adw.ApplicationWindow):
         if isinstance(error, SidecarDamaged):
             self._ask_recovery(path, error)
             return False
+        if isinstance(error, XoppMissingPdf):
+            self._ask_locate_pdf(path, error)
+            return False
         if isinstance(error, BundleDamaged):
             self._ask_open_plain(path, error)
             return False
@@ -311,6 +317,43 @@ class Window(Adw.ApplicationWindow):
                 self.stack.set_visible_child_name("start")
                 self.title.set_title("Cyanide")
                 self.pdf_path = None
+        dlg.choose(self, None, done)
+
+    def _ask_locate_pdf(self, path: Path, err: XoppMissingPdf) -> None:
+        written = Path(err.written).name if err.written else "its PDF"
+        dlg = Adw.AlertDialog(
+            heading="Where Is the PDF?",
+            body=(f"“{path.name}” annotates “{written}”, which isn’t where it used to be. "
+                  f"Point Cyanide to the PDF to import your notes."))
+        dlg.add_response("cancel", "Cancel")
+        dlg.add_response("locate", "Locate PDF…")
+        dlg.set_response_appearance("locate", Adw.ResponseAppearance.SUGGESTED)
+        dlg.set_default_response("locate")
+        dlg.set_close_response("cancel")
+
+        def done(d: Adw.AlertDialog, res: Gio.AsyncResult) -> None:
+            if d.choose_finish(res) != "locate":
+                self._back_to_start()
+                return
+            fd = Gtk.FileDialog(title=f"Locate {written}", modal=True)
+            f = Gtk.FileFilter(name="PDF documents")
+            f.add_mime_type("application/pdf")
+            f.add_suffix("pdf")
+            filters = Gio.ListStore.new(Gtk.FileFilter)
+            filters.append(f)
+            fd.set_filters(filters)
+            fd.set_initial_folder(Gio.File.new_for_path(str(path.parent)))
+
+            def picked(dialog: Gtk.FileDialog, r: Gio.AsyncResult) -> None:
+                try:
+                    g = dialog.open_finish(r)
+                except GLib.Error:
+                    g = None
+                if g is None or not g.get_path():
+                    self._back_to_start()
+                    return
+                self.load(path, xopp_pdf=Path(g.get_path()))
+            fd.open(self, None, picked)
         dlg.choose(self, None, done)
 
     def _ask_open_plain(self, path: Path, err: BundleDamaged) -> None:
