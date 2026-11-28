@@ -41,7 +41,7 @@ class RenderService(GObject.Object):
         "page-failed": (GObject.SignalFlags.RUN_FIRST, None, (int,)),
     }
 
-    def __init__(self, pdf_path: str, workers: int = 2, show_pdf_annots: bool = True) -> None:
+    def __init__(self, pdf_path: str, workers: int = 3, show_pdf_annots: bool = True) -> None:
         super().__init__()
         self.pdf_path = pdf_path
         self.show_pdf_annots = show_pdf_annots
@@ -129,21 +129,30 @@ class RenderService(GObject.Object):
             self._bytes -= self._cache.pop(key)[1]
         self._cache[key] = (tex, nbytes)
         self._bytes += nbytes
-        # drop other scales of this page that are now redundant
-        for k in [k for k in self._cache if k[0] == index and k != key]:
+        # drop *smaller* renders of this page; they're now redundant
+        for k in [k for k in self._cache if k[0] == index and k != key and k[1] < scale]:
             self._bytes -= self._cache.pop(k)[1]
         while self._bytes > CACHE_BUDGET and len(self._cache) > 1:
             _, (_, n) = self._cache.popitem(last=False)
             self._bytes -= n
 
-    def best_texture(self, index: int) -> tuple[Gdk.Texture, float] | None:
-        """The cached texture for ``index`` (any scale) — drawn scaled while a
-        sharper one renders."""
-        for (i, s), (tex, _) in reversed(self._cache.items()):
-            if i == index:
-                self._cache.move_to_end((i, s))
-                return tex, s
-        return None
+    def best_texture(self, index: int, want: float | None = None
+                     ) -> tuple[Gdk.Texture, float] | None:
+        """The texture to draw for ``index``: the exact ``want`` scale if cached,
+        otherwise the sharpest one available (shown scaled until it arrives)."""
+        best = None
+        for (i, s) in self._cache:
+            if i != index:
+                continue
+            if want is not None and abs(s - want) / want < 1e-3:
+                best = (i, s)
+                break
+            if best is None or s > best[1]:
+                best = (i, s)
+        if best is None:
+            return None
+        self._cache.move_to_end(best)
+        return self._cache[best][0], best[1]
 
     def has_exact(self, index: int, scale: float) -> bool:
         # tight tolerance: anything looser leaves pages slightly resampled (soft text)

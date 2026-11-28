@@ -151,18 +151,18 @@ class Application(Adw.Application):
         base.load_from_path(str(here / "style.css"))
         Gtk.StyleContext.add_provider_for_display(
             display, base, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
-        # Optional Warm palette, applied above user CSS so it fully wins.
-        self._warm = Gtk.CssProvider()
-        self._warm.load_from_path(str(here / "warm.css"))
-        self._warm_dark = Gtk.CssProvider()
-        self._warm_dark.load_from_path(str(here / "warm-dark.css"))
+        self._palettes: dict[str, Gtk.CssProvider] = {}
+        for name in ("warm", "warm-dark", "neutral", "neutral-dark"):
+            prov = Gtk.CssProvider()
+            prov.load_from_path(str(here / f"{name}.css"))
+            self._palettes[name] = prov
         Adw.StyleManager.get_default().connect("notify::dark", lambda *_: self.apply_appearance())
-        self.apply_appearance()
 
     def apply_style(self) -> None:
         schemes = {"system": Adw.ColorScheme.DEFAULT, "light": Adw.ColorScheme.FORCE_LIGHT,
                    "dark": Adw.ColorScheme.FORCE_DARK}
         Adw.StyleManager.get_default().set_color_scheme(schemes[self.settings.style])
+        self.apply_appearance()
 
     def apply_scroll_speed(self) -> None:
         for w in self.windows():
@@ -170,17 +170,29 @@ class Application(Adw.Application):
                 w.view.canvas.scroll_multiplier = self.settings.scroll_speed
 
     def apply_appearance(self) -> None:
+        """Pick which colour palette sits above the user's GTK CSS:
+
+        * Warm palette chosen → warm (light or dark variant);
+        * Light/Dark forced   → plain libadwaita colours, so the choice shows
+          even with a custom theme that hard-codes its colours;
+        * System + System     → nothing: the user's theme wins untouched.
+        """
         display = Gdk.Display.get_default()
-        warm = self.settings.appearance == "warm"
         dark = Adw.StyleManager.get_default().get_dark()
+        wanted: list[str] = []
+        if self.settings.appearance == "warm":
+            wanted = ["warm"] + (["warm-dark"] if dark else [])
+        elif self.settings.style != "system":
+            wanted = ["neutral-dark" if dark else "neutral"]
         prio = Gtk.STYLE_PROVIDER_PRIORITY_USER + 1
-        for provider, on in ((self._warm, warm), (self._warm_dark, warm and dark)):
-            Gtk.StyleContext.remove_provider_for_display(display, provider)
-            if on:
-                Gtk.StyleContext.add_provider_for_display(
-                    display, provider, prio + (1 if provider is self._warm_dark else 0))
+        for name, prov in self._palettes.items():
+            Gtk.StyleContext.remove_provider_for_display(display, prov)
+        for k, name in enumerate(wanted):
+            Gtk.StyleContext.add_provider_for_display(display, self._palettes[name], prio + k)
         for w in self.windows():
             w.queue_draw()
+            if w.view is not None:
+                w.view.canvas.queue_draw()
 
 
 def run(argv: list[str]) -> int:
