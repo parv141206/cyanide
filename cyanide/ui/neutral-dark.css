@@ -1,0 +1,20 @@
+/* Plain libadwaita dark colours (see neutral.css). */
+:root {
+  --window-bg-color: #222226;
+  --window-fg-color: #ffffff;
+  --view-bg-color: #1d1d20;
+  --view-fg-color: #ffffff;
+  --headerbar-bg-color: #2e2e32;
+  --headerbar-fg-color: #ffffff;
+  --headerbar-backdrop-color: #222226;
+  --headerbar-shade-color: rgb(0 0 6 / 36%);
+  --popover-bg-color: #36363a;
+  --popover-fg-color: #ffffff;
+  --card-bg-color: rgb(255 255 255 / 8%);
+  --card-fg-color: #ffffff;
+  --dialog-bg-color: #36363a;
+  --dialog-fg-color: #ffffff;
+  --sidebar-bg-color: #2e2e32;
+  --sidebar-fg-color: #ffffff;
+  --border-color: rgb(255 255 255 / 15%);
+}

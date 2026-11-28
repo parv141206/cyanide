@@ -72,6 +72,8 @@ class DocumentCanvas(Gtk.Widget, Gtk.Scrollable):
         self._pinch_start = 1.0
         self._pinch_anchor = (0.0, 0.0)
         self._render_timer = 0
+        self._render_idle = 0
+        self._last_render_y = 0.0
         self._alloc = (0, 0)
         self._probe = theme.ThemeProbe(self)
         self.theme = theme.FALLBACK
@@ -217,7 +219,7 @@ class DocumentCanvas(Gtk.Widget, Gtk.Scrollable):
         self._configure(x, y)
         self.emit("zoom-changed", self.zoom)
         self._update_current()
-        self._schedule_render()
+        self._schedule_render(zooming=True)
         self.queue_draw()
 
     def _configure(self, x: float, y: float) -> None:
@@ -413,22 +415,43 @@ class DocumentCanvas(Gtk.Widget, Gtk.Scrollable):
         px = max(1, round(dw * self.layout.scale * self.device_scale()))
         return round(px / dw, 6)
 
-    def _schedule_render(self) -> None:
-        # Coalesce: during a pinch/scroll burst ask for sharp pages once it settles.
-        if self._render_timer:
-            GLib.source_remove(self._render_timer)
-        self._render_timer = GLib.timeout_add(120, self._request_render)
+    def _schedule_render(self, zooming: bool = False) -> None:
+        """While *zooming*, wait until the zoom settles (no point rasterising
+        every intermediate scale). While *scrolling*, ask right away — once per
+        frame — so text appears as pages slide in, not after you stop."""
+        if zooming:
+            if self._render_timer:
+                GLib.source_remove(self._render_timer)
+            self._render_timer = GLib.timeout_add(120, self._request_render)
+            return
+        if self._render_timer or self._render_idle:
+            return  # a zoom is settling, or a request is already queued
+        self._render_idle = GLib.idle_add(self._request_render_idle)
+
+    def _request_render_idle(self) -> bool:
+        self._render_idle = 0
+        return self._request_render()
 
     def _request_render(self) -> bool:
         self._render_timer = 0
         if self.renderer is None or not self.layout.rects:
             return False
         y0, h = self.scroll_y, self.get_height()
+        down = y0 >= self._last_render_y
+        self._last_render_y = y0
         visible = list(self.layout.visible(y0, y0 + h))
-        ahead = list(self.layout.visible(y0 - h, y0 + 2 * h))
-        order = visible + [i for i in ahead if i not in visible]
+        # prefetch generously in the direction of travel
+        lo, hi = (y0 - h, y0 + 3.5 * h) if down else (y0 - 2.5 * h, y0 + 2 * h)
+        ahead = [i for i in self.layout.visible(lo, hi) if i not in visible]
+        ahead.sort(key=lambda i: abs(self.layout.rects[i].y0 - (y0 + h / 2)))
         wants = []
-        for i in order:
+        # 1) anything visible with nothing to show yet: a quick low-res pass
+        for i in visible:
+            src = self.pages[i].source_index
+            if src is not None and self.renderer.best_texture(src) is None:
+                wants.append((src, round(self.render_scale(i) * 0.4, 6)))
+        # 2) sharp versions: visible first, then nearest ahead
+        for i in visible + ahead:
             src = self.pages[i].source_index
             if src is not None:
                 wants.append((src, self.render_scale(i)))
@@ -480,7 +503,7 @@ class DocumentCanvas(Gtk.Widget, Gtk.Scrollable):
         if page.source_index is None:
             self._draw_rules(snapshot, page, x, y, w, h)
         elif self.renderer is not None:
-            got = self.renderer.best_texture(page.source_index)
+            got = self.renderer.best_texture(page.source_index, self.render_scale(i))
             if got is not None:
                 tex, scale = got
                 ds = self.device_scale()
