@@ -141,13 +141,27 @@ class Editor(GObject.Object):
                                     max(1, self.canvas.get_width()),
                                     max(1, self.canvas.get_height()))
 
-    def paint_on_page(self, snapshot: Gtk.Snapshot, i: int, fn) -> None:
-        """Run ``fn(cr, spec)`` with cairo in page space for page ``i``."""
+    def to_canvas(self, i: int, p: Point) -> tuple[float, float]:
+        c = self.canvas.layout.from_page(i, p)
+        return c.x, c.y
+
+    def paint_on_page(self, snapshot: Gtk.Snapshot, i: int, fn, bounds=None) -> None:
+        """Run ``fn(cr, spec)`` with cairo in page space for page ``i``.
+        ``bounds`` (page-space Rect) limits the raster surface to what's drawn."""
         L = self.canvas.layout
         if i is None or i >= len(L.rects):
             return
         r = L.rects[i]
-        cr = snapshot.append_cairo(Graphene.Rect().init(r.x0, r.y0, r.width, r.height))
+        if bounds is not None:
+            b = L.rect_from_page(i, bounds)
+            x0, y0 = max(b.x0, r.x0), max(b.y0, r.y0)
+            x1, y1 = min(b.x1, r.x1), min(b.y1, r.y1)
+            if x1 <= x0 or y1 <= y0:
+                return
+            area = Graphene.Rect().init(x0, y0, x1 - x0, y1 - y0)
+        else:
+            area = Graphene.Rect().init(r.x0, r.y0, r.width, r.height)
+        cr = snapshot.append_cairo(area)
         spec = self.spec(i)
         cr.transform(annot_render.page_matrix(spec, r.x0, r.y0, L.scale))
         fn(cr, spec)
@@ -186,15 +200,14 @@ class Editor(GObject.Object):
     def _paint_text_selection(self, snapshot: Gtk.Snapshot) -> None:
         if self.text_selection is None:
             return
+        from . import gpu_draw
         i, sel = self.text_selection
-        t = self.canvas.theme
-
-        def draw(cr, spec):
-            cr.set_source_rgba(t.accent.red, t.accent.green, t.accent.blue, 0.28)
-            for r in sel.rects:
-                cr.rectangle(r.x0, r.y0, r.width, r.height)
-            cr.fill()
-        self.paint_on_page(snapshot, i, draw)
+        if i >= len(self.canvas.layout.rects):
+            return
+        color = gpu_draw.with_alpha(self.canvas.theme.accent, 0.28)
+        for r in sel.rects:
+            c = self.canvas.layout.rect_from_page(i, r)
+            snapshot.append_color(color, gpu_draw.rect(c.x0, c.y0, c.width, c.height))
 
     def copy_text_selection(self) -> bool:
         if self.text_selection is None:

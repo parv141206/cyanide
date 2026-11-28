@@ -8,17 +8,56 @@ Protocol (multiprocessing.Connection):
     request  -> ("render", req_id, source_index, scale, hide_types)
                 hide_types: annotation types not to draw (the model draws them)
                 ("quit",)
-    response <- ("ok", req_id, width, height, stride)  followed by send_bytes(pixels)
+    response <- ("ok", req_id, width, height, stride, shm_name, nbytes)
                 ("error", req_id, message)
+
+Pixels travel through a POSIX shared-memory segment (``/dev/shm/cyanide-*``):
+one C-level copy instead of streaming megabytes through a pipe in small
+Python-level chunks (which fought the UI thread for the GIL). The receiver
+unlinks the segment; stale ones from a crash are swept on startup.
 """
 
 from __future__ import annotations
 
+import itertools
 import multiprocessing as mp
 import os
+from multiprocessing import shared_memory
 from multiprocessing.connection import Connection
 
+SHM_PREFIX = "cyanide-"
+
+
+def sweep_stale_segments() -> int:
+    """Remove shared-memory segments left by crashed Cyanide processes."""
+    n = 0
+    try:
+        names = os.listdir("/dev/shm")
+    except OSError:
+        return 0
+    for name in names:
+        if not name.startswith(SHM_PREFIX):
+            continue
+        try:
+            pid = int(name.split("-")[1])
+        except (IndexError, ValueError):
+            continue
+        try:
+            os.kill(pid, 0)
+            continue  # owner still alive
+        except ProcessLookupError:
+            pass
+        except PermissionError:
+            continue
+        try:
+            os.unlink(os.path.join("/dev/shm", name))
+            n += 1
+        except OSError:
+            pass
+    return n
+
 MAX_DIM = 8192  # pixels; larger requests are scaled down
+_counter = itertools.count()
 
 
 def _serve(conn: Connection, pdf_path: str) -> None:
@@ -51,8 +90,13 @@ def _serve(conn: Connection, pdf_path: str) -> None:
                 scale = min(scale, MAX_DIM / max(r.width, 1), MAX_DIM / max(r.height, 1))
                 pix = page.get_pixmap(matrix=pymupdf.Matrix(scale, scale), alpha=False,
                                       annots=True)
-                conn.send(("ok", req_id, pix.width, pix.height, pix.stride))
-                conn.send_bytes(pix.samples_mv)
+                mv = pix.samples_mv
+                name = f"{SHM_PREFIX}{os.getpid()}-{next(_counter)}"
+                shm = shared_memory.SharedMemory(name=name, create=True, size=max(1, len(mv)),
+                                                 track=False)
+                shm.buf[:len(mv)] = mv
+                shm.close()
+                conn.send(("ok", req_id, pix.width, pix.height, pix.stride, name, len(mv)))
             except Exception as e:  # report, keep serving
                 conn.send(("error", req_id, f"{type(e).__name__}: {e}"))
     finally:

@@ -51,7 +51,9 @@ class Application(Adw.Application):
     def do_startup(self) -> None:
         Adw.Application.do_startup(self)
         from ..fonts import register_bundled_fonts
+        from ..pdf.render_worker import sweep_stale_segments
         register_bundled_fonts()
+        sweep_stale_segments()
         self._load_css()
         self.apply_style()
         icons = Path(__file__).parent / "icons"

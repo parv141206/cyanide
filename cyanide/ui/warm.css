@@ -16,6 +16,7 @@
   --popover-fg-color: rgb(45 38 33 / 92%);
   --card-bg-color: #fffdfa;
   --dialog-bg-color: #fbf9f6;
+  --sidebar-backdrop-color: var(--sidebar-bg-color);
   --sidebar-bg-color: #f1ede6;
 
   --cy-float-bg: rgb(255 253 250 / 92%);

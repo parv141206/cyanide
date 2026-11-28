@@ -72,9 +72,11 @@ class DocumentCanvas(Gtk.Widget, Gtk.Scrollable):
         self._pinch_start = 1.0
         self._pinch_anchor = (0.0, 0.0)
         self._render_timer = 0
+        self._zooming = False  # mid-zoom: reuse scaled annotation layers
         self._render_idle = 0
         self._last_render_y = 0.0
         self._alloc = (0, 0)
+        self._layout_key = None
         self._probe = theme.ThemeProbe(self)
         self.theme = theme.FALLBACK
         # Extra painters (annotations, tool previews) drawn on top of pages,
@@ -209,7 +211,10 @@ class DocumentCanvas(Gtk.Widget, Gtk.Scrollable):
                 page_pt = (idx, old.to_page(idx, cx, cy))
         if self.fit_width:
             self.zoom = Layout.fit_width_zoom(self._specs(), w)
-        self.layout = Layout(self._specs(), self.zoom, w)
+        key = (id(self.pages), len(self.pages), self.zoom, w)
+        if key != self._layout_key:  # rebuilding is O(pages): skip when unchanged
+            self.layout = Layout(self._specs(), self.zoom, w)
+            self._layout_key = key
         x = y = 0.0
         if page_pt is not None and page_pt[0] < len(self.layout.rects):
             p = self.layout.from_page(page_pt[0], page_pt[1])
@@ -420,6 +425,7 @@ class DocumentCanvas(Gtk.Widget, Gtk.Scrollable):
         every intermediate scale). While *scrolling*, ask right away — once per
         frame — so text appears as pages slide in, not after you stop."""
         if zooming:
+            self._zooming = True
             if self._render_timer:
                 GLib.source_remove(self._render_timer)
             self._render_timer = GLib.timeout_add(120, self._request_render)
@@ -434,6 +440,9 @@ class DocumentCanvas(Gtk.Widget, Gtk.Scrollable):
 
     def _request_render(self) -> bool:
         self._render_timer = 0
+        if self._zooming:  # zoom settled: re-rasterise annotations crisply
+            self._zooming = False
+            self.queue_draw()
         if self.renderer is None or not self.layout.rects:
             return False
         y0, h = self.scroll_y, self.get_height()
@@ -495,8 +504,10 @@ class DocumentCanvas(Gtk.Widget, Gtk.Scrollable):
         snapshot.append_outset_shadow(rr, t.shadow_near, 0, 1, 0, 3)
         snapshot.push_rounded_clip(rr)
         marker = normal = None
+        drawn = (x, y, w, h)
         if self.layer is not None and page.page_id:
-            marker, normal = self.layer.nodes(page.page_id, page.spec, x, y, w, h)
+            marker, normal, drawn = self.layer.nodes(page.page_id, page.spec, x, y, w, h,
+                                                     allow_stale=self._zooming)
         if marker is not None:  # highlights multiply onto the page, like ink on paper
             snapshot.push_blend(Gsk.BlendMode.MULTIPLY)
         snapshot.append_color(t.paper, grect(x, y, w, h))
@@ -520,11 +531,27 @@ class DocumentCanvas(Gtk.Widget, Gtk.Scrollable):
                 snapshot.append_color(t.accent_soft, grect(x, y, w, h))
         if marker is not None:
             snapshot.pop()
-            snapshot.append_node(marker)
+            self._append_scaled(snapshot, marker, drawn, (x, y, w, h))
             snapshot.pop()
         if normal is not None:
-            snapshot.append_node(normal)
+            self._append_scaled(snapshot, normal, drawn, (x, y, w, h))
         snapshot.pop()
+
+    @staticmethod
+    def _append_scaled(snapshot: Gtk.Snapshot, node, drawn, target) -> None:
+        """Place a node made for page rect ``drawn`` onto page rect ``target``
+        (identical except mid-zoom, when an older rendering is reused)."""
+        if drawn == target:
+            snapshot.append_node(node)
+            return
+        dx, dy, dw, dh = drawn
+        tx, ty, tw, th = target
+        snapshot.save()
+        snapshot.translate(Graphene.Point().init(tx, ty))
+        snapshot.scale(tw / dw if dw else 1, th / dh if dh else 1)
+        snapshot.translate(Graphene.Point().init(-dx, -dy))
+        snapshot.append_node(node)
+        snapshot.restore()
 
     def _draw_rules(self, snapshot: Gtk.Snapshot, page: CanvasPage, x: float, y: float,
                     w: float, h: float) -> None:

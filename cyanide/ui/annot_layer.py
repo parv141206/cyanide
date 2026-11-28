@@ -7,6 +7,7 @@ heavily annotated page costs nothing.
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 from typing import Callable
 
@@ -80,27 +81,48 @@ class AnnotationLayer:
                 self.invalidate(p)
 
     def nodes(self, page_id: str, spec: PageSpec, x: float, y: float, w: float,
-              h: float) -> tuple:
-        """(marker_node, normal_node) for one page placed at (x, y, w, h)."""
-        key = (round(x, 2), round(y, 2), round(w, 2), round(h, 2), self._version.get(page_id, 0))
+              h: float, allow_stale: bool = False) -> tuple:
+        """(marker_node, normal_node, drawn_rect) for a page placed at
+        (x, y, w, h). ``drawn_rect`` is the page rect the nodes were made for:
+        while zooming (``allow_stale``) an older rendering is returned and the
+        caller scales it, instead of re-rasterising every frame."""
+        version = self._version.get(page_id, 0)
+        key = (round(x, 2), round(y, 2), round(w, 2), round(h, 2), version)
         hit = self._cache.get(page_id)
-        if hit is not None and hit[0] == key:
-            return hit[1], hit[2]
+        if hit is not None and (hit[0] == key or (allow_stale and hit[0][4] == version)):
+            return hit[1], hit[2], hit[3]
         annots = [a for a in self.session.doc.annotations_on(page_id) if a.id not in self.hidden]
         markers = [a for a in annots if annot_render.is_marker(a)]
         normal = [a for a in annots if not annot_render.is_marker(a)]
         scale = w / spec.display_size[0] if spec.display_size[0] else 1.0
         m = self._render(markers, spec, x, y, w, h, scale)
         n = self._render(normal, spec, x, y, w, h, scale)
-        self._cache[page_id] = (key, m, n)
-        return m, n
+        rect = (x, y, w, h)
+        self._cache[page_id] = (key, m, n, rect)
+        return m, n, rect
 
     def _render(self, annots, spec, x, y, w, h, scale):
+        """Rasterise only the area the annotations cover (not the whole page:
+        at high zoom a page is tens of megapixels)."""
         if not annots:
             return None
+        matrix = annot_render.page_matrix(spec, x, y, scale)
+        x0 = y0 = float("inf")
+        x1 = y1 = float("-inf")
+        for a in annots:
+            b = a.bbox().inflated(max(2.0, getattr(a, "width", 0) * 3))
+            for px, py in ((b.x0, b.y0), (b.x1, b.y0), (b.x0, b.y1), (b.x1, b.y1)):
+                cx, cy = matrix.transform_point(px, py)
+                x0, y0, x1, y1 = min(x0, cx), min(y0, cy), max(x1, cx), max(y1, cy)
+        x0, y0 = max(x0, x), max(y0, y)
+        x1, y1 = min(x1, x + w), min(y1, y + h)
+        if x1 <= x0 or y1 <= y0:
+            return None
+        x0, y0 = math.floor(x0), math.floor(y0)
+        x1, y1 = math.ceil(x1), math.ceil(y1)
         snap = Gtk.Snapshot()
-        cr = snap.append_cairo(Graphene.Rect().init(x, y, w, h))
-        cr.transform(annot_render.page_matrix(spec, x, y, scale))
+        cr = snap.append_cairo(Graphene.Rect().init(x0, y0, x1 - x0, y1 - y0))
+        cr.transform(matrix)
         annot_render.draw_all(cr, annots, spec, self.images)
         del cr
         return snap.to_node()
