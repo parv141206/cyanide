@@ -111,10 +111,21 @@ def _embed_font_appearance(pdf: pymupdf.Document, annot: pymupdf.Annot, a: TextA
            f"color: {a.color}; margin: 0; line-height: 1.25;}}")
     try:
         tmp = pymupdf.open()
-        tp = tmp.new_page(width=w, height=h)
         pad = 2.0
-        tp.insert_htmlbox(pymupdf.Rect(pad, pad, w - pad, h + 4 * a.font_size), f"<p>{body}</p>",
-                          css=css, archive=pymupdf.Archive(str(ff.parent)))
+        room = h + 40 * a.font_size  # generous: measure first, then size the box
+        tp = tmp.new_page(width=w, height=room)
+        spare, _scale = tp.insert_htmlbox(pymupdf.Rect(pad, pad, w - pad, room),
+                                          f"<p>{body}</p>", css=css,
+                                          archive=pymupdf.Archive(str(ff.parent)), scale_low=1)
+        used = (room - pad) - max(spare, 0) + pad
+        if used > h:  # the PDF's text layout needs more room: grow the annotation
+            h = used
+            r = annot.rect
+            annot.set_rect(pymupdf.Rect(r.x0, r.y0, r.x1, r.y0 + h))
+            annot.update()
+        # The text sits at the *top* of the tall scratch page; in PDF space
+        # (origin bottom-left) that is the band y ∈ [room - h, room].
+        band = (room - h, room)
         src = pymupdf.open("pdf", tmp.tobytes())
         tmp.close()
         pdf.insert_pdf(src)
@@ -130,7 +141,7 @@ def _embed_font_appearance(pdf: pymupdf.Document, annot: pymupdf.Annot, a: TextA
         nx = int(ap.split()[0])
         pdf.update_stream(nx, contents)
         pdf.xref_set_key(nx, "Resources", res)
-        pdf.xref_set_key(nx, "BBox", f"[0 0 {w:g} {h:g}]")
+        pdf.xref_set_key(nx, "BBox", f"[0 {band[0]:g} {w:g} {band[1]:g}]")
         pdf.xref_set_key(nx, "Matrix", "[1 0 0 1 0 0]")
         pdf.delete_page(last)
     except Exception:  # noqa: BLE001 — keep the standard appearance on any failure
@@ -234,18 +245,16 @@ def build(doc: Document, base_path: Path | str, image_path: Callable[[str], Path
         raise ExportError("the base PDF is password protected")
     assemble_pages(doc, pdf)
 
-    # remove originals of annotations we imported (they're re-created from the model)
-    imported = {(a.page_id, a.source_xref) for a in doc.annotations() if a.source_xref}
+    # Remove annotations the model already represents: ours (from an earlier
+    # write) and, once imported, the PDF's own editable-type annotations.
+    from .import_annots import IMPORTED_TYPES
     page_index = {p.id: j for j, p in enumerate(doc.pages)}
-    by_out_page: dict[int, set[int]] = {}
-    for page_id, xref in imported:
-        by_out_page.setdefault(page_index[page_id], set()).add(xref)
     for j in range(pdf.page_count):
         page = pdf[j]
-        doomed = by_out_page.get(j, set())
         for annot in list(page.annots() or []):
             nm = (annot.info or {}).get("id") or ""
-            if annot.xref in doomed or nm.startswith(NM_PREFIX):
+            if nm.startswith(NM_PREFIX) or (doc.pdf_annots_imported
+                                            and annot.type[1] in IMPORTED_TYPES):
                 page.delete_annot(annot)
 
     for a in doc.annotations():

@@ -62,7 +62,43 @@ class Project:
 
     # ------------------------------------------------------------- open
     @classmethod
-    def open(cls, path: Path | str, *, default_mode: str = BUNDLE, home: Path | None = None,
+    def open(cls, path: Path | str, **kw) -> "Project":
+        p = cls._open(path, **kw)
+        try:
+            p.import_pdf_annotations()
+        except Exception:  # noqa: BLE001 — importing is a nicety; never block opening
+            import logging
+            logging.getLogger(__name__).exception("importing PDF annotations failed")
+        return p
+
+    def import_pdf_annotations(self) -> int:
+        """Once per document: bring the PDF's own highlights/ink/shapes/text into
+        the model (editable, exported without duplicates). Not undoable."""
+        doc = self.session.doc
+        if doc.pdf_annots_imported:
+            return 0
+        from .model.commands import AddAnnots, Batch, SetDocAttr
+        from .pdf.import_annots import import_annotations
+        ids = {p.source_index: p.id for p in doc.pages if p.source_index is not None}
+        found = import_annotations(self.render_path, ids)
+        in_sync = not self.bundle_dirty
+        self.session.execute(Batch((AddAnnots(tuple(found)),
+                                    SetDocAttr("pdf_annots_imported", False, True)),
+                                   label="Import annotations"), record=False)
+        if in_sync:
+            # Bookkeeping, not an edit: don't create/rewrite the single-file PDF
+            # just because something was opened. The next real change will.
+            self._bundle_seq = doc.seq
+            if self.mode == BUNDLE and self.workdir is not None and not self.path.exists():
+                _write_state(self.workdir, {"checksum": "", "seq": doc.seq,
+                                            "written": False, "path": str(self.path)})
+        if found:
+            self.notes.append(f"Imported {len(found)} existing annotation"
+                              f"{'s' if len(found) != 1 else ''} — they’re editable now")
+        return len(found)
+
+    @classmethod
+    def _open(cls, path: Path | str, *, default_mode: str = BUNDLE, home: Path | None = None,
              recover_from: Path | None = None, start_fresh: bool = False,
              backup_interval: float = 30.0, plain: bool = False) -> "Project":
         """``plain=True`` ignores embedded Cyanide data (open a damaged bundle as a
@@ -107,9 +143,10 @@ class Project:
         if (workdir / "project.json").exists():
             if state is None or _unbundled(workdir, state):
                 resumed = True  # e.g. crashed before the PDF was first written
-            else:  # the bundle was written and then removed on purpose
+            elif state.get("written", True):  # written, then removed on purpose
                 _check_unlocked(workdir)
                 _archive(workdir)
+            # else: opened before but never needed writing — reuse as is
         if not (workdir / "project.json").exists():
             workdir.mkdir(parents=True, exist_ok=True)
             (workdir / "files").mkdir(exist_ok=True)
@@ -190,6 +227,12 @@ class Project:
             "checksum": hashlib.sha256(embed).hexdigest(),
         }
 
+    def export_job(self, out: Path | str, mode: str) -> dict:
+        """A snapshot job for Export (annotated or flattened) to ``out``."""
+        job = self.bundle_job()
+        job.update(out=str(out), mode=mode)
+        return job
+
     def bundle_written(self, job: dict) -> None:
         assert self.workdir is not None
         _write_state(self.workdir, {"checksum": job["checksum"], "seq": job["seq"],
@@ -217,11 +260,13 @@ class Project:
 # --------------------------------------------------------------- helpers
 
 def run_bundle_job(job: dict) -> None:
-    """Build and atomically write a bundle. Runs in a worker process normally."""
+    """Build and atomically write a PDF from a snapshot. ``job["mode"]`` is
+    "bundle" (default), "annotated" or "flattened". Runs in a worker process."""
     doc = sidecar.decode(job["doc"])
     images = Path(job["images"])
-    export.write(doc, job["base"], lambda ref: images / ref, job["out"], mode="bundle",
-                 embed=job["embed"])
+    mode = job.get("mode", "bundle")
+    export.write(doc, job["base"], lambda ref: images / ref, job["out"], mode=mode,
+                 embed=job["embed"] if mode == "bundle" else None)
 
 
 def normalized_for_bundle(doc: Document, base_pages: int) -> Document:
@@ -245,7 +290,9 @@ def normalized_for_bundle(doc: Document, base_pages: int) -> Document:
     for a in d["annotations"]:
         a.pop("source_xref", None)
     out = document_from_dict(d)
-    out.pdf_annots_imported = True  # the bundle's own annotations are ours
+    # A base rebuilt from the bundle holds only annotations *other* apps added
+    # to it (ours are stripped) — import those next time it's opened.
+    out.pdf_annots_imported = False
     return out
 
 
@@ -277,7 +324,7 @@ def _read_state(workdir: Path) -> dict | None:
     try:
         s = json.loads((workdir / "bundle_state.json").read_text("utf-8"))
         if isinstance(s, dict) and isinstance(s.get("seq"), int) and isinstance(
-                s.get("checksum"), str):
+                s.get("checksum"), str):  # "" = never written
             return s
     except (OSError, ValueError):
         pass

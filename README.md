@@ -48,6 +48,22 @@ Text boxes default to **Excalifont** (bundled; SIL Open Font License 1.1 —
 see `cyanide/ui/fonts/OFL.txt`). Exported PDFs embed the font, so other
 viewers show it too.
 
+### Export and existing annotations
+
+The **Export** button in the header writes a copy:
+
+* **Annotated PDF** — your notes as real PDF annotations (editable in
+  Okular, Papers, Acrobat…); images are placed into the page; text keeps its
+  font (embedded).
+* **Flattened PDF** — everything baked into the pages, for maximum
+  compatibility.
+* **Editable Copy (Save As)** — a `.cyanide.pdf` you can keep editing.
+
+Annotations already in a PDF (highlights, underline/strikeout, ink, lines and
+arrows, rectangles, ellipses, free text) are imported the first time you open
+it and become editable; nothing is duplicated on export. Links, form fields,
+stamps and sticky notes stay as they are.
+
 ### Pages, outline and find
 
 F9 (or the sidebar button) shows **Pages** (thumbnails; right-click to insert

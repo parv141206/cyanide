@@ -168,7 +168,7 @@ class Sidebar(Gtk.Box):
         self.add_css_class("cy-sidebar")
         self.view = view
         self.thumbs = RenderService(str(view.project.render_path), workers=1,
-                                    show_pdf_annots=view.renderer.show_pdf_annots)
+                                    hide_types=view.hide_types)
         self.thumbs.connect("page-rendered", lambda *_: self._redraw_thumbs())
         self._cells: set[ThumbCell] = set()
         self._want_timer = 0

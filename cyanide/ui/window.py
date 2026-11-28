@@ -46,6 +46,16 @@ class Window(Adw.ApplicationWindow):
                                             sensitive=False)
         self.header.pack_start(self.sidebar_btn)
 
+        export_menu = Gio.Menu()
+        export_menu.append("Annotated PDF…", "win.export::annotated")
+        export_menu.append("Flattened PDF…", "win.export::flattened")
+        hint = Gio.Menu()
+        hint.append("Editable Copy (Save As)…", "win.save-as")
+        export_menu.append_section(None, hint)
+        self.export_btn = Gtk.MenuButton(icon_name="document-send-symbolic",
+                                         tooltip_text="Export", menu_model=export_menu,
+                                         sensitive=False)
+
         menu = Gio.Menu()
         page_section = Gio.Menu()
         page_section.append("Find…", "win.find")
@@ -67,6 +77,7 @@ class Window(Adw.ApplicationWindow):
         main_menu = Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu,
                                    tooltip_text="Main Menu", primary=True)
         self.header.pack_end(main_menu)
+        self.header.pack_end(self.export_btn)
 
         self.save_status = Gtk.Label(label="Saved")
         self.save_status.add_css_class("save-status")
@@ -100,6 +111,9 @@ class Window(Adw.ApplicationWindow):
         self._action("zoom-reset", lambda *_: self.view and self.view.canvas.zoom_reset())
         self._action("zoom-fit", lambda *_: self.view and self.view.canvas.set_fit_width())
         self._action("save", lambda *_: self.save_now())
+        export = Gio.SimpleAction.new("export", GLib.VariantType.new("s"))
+        export.connect("activate", lambda _a, v: self.export(v.get_string()))
+        self.add_action(export)
         self._action("toggle-sidebar", lambda *_: self.view and self.sidebar_btn.set_active(
             not self.sidebar_btn.get_active()))
         self._action("find", lambda *_: self.find())
@@ -220,6 +234,7 @@ class Window(Adw.ApplicationWindow):
                                       GObject.BindingFlags.BIDIRECTIONAL
                                       | GObject.BindingFlags.SYNC_CREATE)
         self.sidebar_btn.set_sensitive(True)
+        self.export_btn.set_sensitive(True)
         self.stack.set_visible_child_name("doc")
         name = project.path.name
         if name.lower().endswith(".cyanide.pdf"):
@@ -369,6 +384,7 @@ class Window(Adw.ApplicationWindow):
                 self.stack.remove(view)
             self.sidebar_btn.set_active(False)
             self.sidebar_btn.set_sensitive(False)
+            self.export_btn.set_sensitive(False)
 
     def find(self) -> None:
         if self.view is None:
@@ -389,6 +405,71 @@ class Window(Adw.ApplicationWindow):
         p = self.view.project
         where = p.path.name if p.mode == "bundle" else f"{p.path.name}.annot.json"
         self.flash_saved(f"Saved to {where}", 2600)
+
+    def export(self, mode: str) -> None:
+        """Export an annotated (real, editable annotations) or flattened copy."""
+        if self.view is None or mode not in ("annotated", "flattened"):
+            return
+        self.view.text_editor.commit()
+        p = self.view.project
+        stem = p.path.name
+        for suffix in (".cyanide.pdf", ".pdf"):
+            if stem.lower().endswith(suffix):
+                stem = stem[:-len(suffix)]
+                break
+        label = "annotated" if mode == "annotated" else "flattened"
+        dialog = Gtk.FileDialog(title="Export Annotated PDF" if mode == "annotated"
+                                else "Export Flattened PDF", modal=True,
+                                initial_name=f"{stem} ({label}).pdf")
+        dialog.set_initial_folder(Gio.File.new_for_path(str(p.path.parent)))
+
+        def chosen(d: Gtk.FileDialog, res: Gio.AsyncResult) -> None:
+            try:
+                g = d.save_finish(res)
+            except GLib.Error:
+                return
+            if g is None or not g.get_path() or self.view is None:
+                return
+            target = Path(g.get_path())
+            if not target.name.lower().endswith(".pdf"):
+                target = target.with_name(target.name + ".pdf")
+            target = target.resolve()
+            protected = {p.render_path.resolve(), p.path.resolve()}
+            if p.source_pdf is not None:
+                protected.add(p.source_pdf.resolve())
+            if target in protected:
+                self.toast("Choose a new file name — Cyanide won’t overwrite this document")
+                return
+            self.view.save_now()
+            self._run_export_job(p.export_job(target, mode), target,
+                                 lambda: self.toast(f"Exported {target.name}"))
+        dialog.save(self, None, chosen)
+
+    def _run_export_job(self, job: dict, target: Path, on_ok) -> None:
+        """Write a PDF in a separate process (the UI stays smooth)."""
+        self.toast(f"Exporting {target.name}…")
+
+        def work() -> None:
+            from ..pdf import export_worker
+            proc, conn = export_worker.start()
+            try:
+                conn.send((1, job))
+                reply = conn.recv()
+                conn.send(("quit",))
+            except (EOFError, OSError) as e:
+                reply = ("error", 1, str(e))
+            finally:
+                proc.join(timeout=5)
+
+            def done() -> bool:
+                if reply[0] == "ok":
+                    on_ok()
+                else:
+                    self.toast(f"Couldn’t write {target.name}: {reply[2][:120]}")
+                return False
+            GLib.idle_add(done)
+
+        threading.Thread(target=work, daemon=True, name="cyanide-export").start()
 
     def save_as(self) -> None:
         """Ctrl+Shift+S: write an annotated, still-editable PDF wherever you like
