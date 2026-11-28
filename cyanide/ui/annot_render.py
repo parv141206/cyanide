@@ -66,6 +66,9 @@ def draw(cr: cairo.Context, a: Annotation, spec: PageSpec, images: ImageLoader |
          alpha_scale: float = 1.0) -> None:
     """Draw ``a`` with ``cr`` already transformed to page space (page_matrix)."""
     cr.save()
+    # Start clean: a path or current point left by the previous annotation
+    # (e.g. after drawing text) would otherwise be joined onto this one.
+    cr.new_path()
     alpha = a.opacity * alpha_scale
     if isinstance(a, MarkupAnnot):
         _rgba(cr, a.color, alpha)
@@ -96,6 +99,7 @@ def draw(cr: cairo.Context, a: Annotation, spec: PageSpec, images: ImageLoader |
         _rgba(cr, a.color, alpha)
         cr.move_to(x + TEXT_PAD, y + TEXT_PAD)
         PangoCairo.show_layout(cr, layout)
+        cr.new_path()
     elif isinstance(a, ImageAnnot):
         _upright(cr, spec, a.rect)
         x, y, w, h = _upright_rect(spec, a.rect)
@@ -146,7 +150,9 @@ def draw_shape(cr: cairo.Context, shape: str, s: Point, e: Point, width: float, 
         cr.save()
         cr.translate(x0 + w / 2, y0 + h / 2)
         cr.scale(max(w, 0.01) / 2, max(h, 0.01) / 2)
+        cr.new_sub_path()  # never connect the arc to an earlier point
         cr.arc(0, 0, 1, 0, 2 * math.pi)
+        cr.close_path()
         cr.restore()
     if fill is not None:
         _rgba(cr, fill, alpha * fill_opacity)

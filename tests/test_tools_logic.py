@@ -119,3 +119,28 @@ def test_runaway_outline_is_repaired():
                                         "Chapter 3 Transport", "Appendix A"]
     assert [c.title for c in roots[0].children] == ["Data", "More"]
     assert [c.title for c in roots[2].children] == ["TCP"]
+
+
+def test_ellipse_after_text_has_no_stray_line():
+    """Regression: text left a current point and the ellipse arc joined onto it."""
+    import cairo
+
+    from cyanide.ui import annot_render
+    from cyanide.ui.layout import PageSpec
+    surf = cairo.ImageSurface(cairo.FORMAT_RGB24, 400, 200)
+    cr = cairo.Context(surf)
+    cr.set_source_rgb(1, 1, 1)
+    cr.paint()
+    spec = PageSpec(400, 200)
+    text = TextAnnot(page_id="p", rect=Rect(10, 10, 120, 40), text="something", font_size=14)
+    ell = ShapeAnnot(page_id="p", shape="ellipse", start=Point(300, 60), end=Point(380, 140),
+                     width=2)
+    annot_render.draw_all(cr, [text, ell], spec)
+    surf.flush()
+    data, stride = surf.get_data(), surf.get_stride()
+
+    def white(x, y):
+        o = y * stride + x * 4
+        return data[o] > 200 and data[o + 1] > 200 and data[o + 2] > 200
+    # midway between the text and the ellipse there must be nothing drawn
+    assert all(white(x, y) for x in range(150, 290, 5) for y in range(20, 120, 5))
